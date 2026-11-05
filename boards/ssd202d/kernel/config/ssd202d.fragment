@@ -170,3 +170,34 @@ CONFIG_KEYBOARD_GPIO_POLLED=y
 CONFIG_NEW_LEDS=y
 CONFIG_LEDS_CLASS=y
 CONFIG_LEDS_GPIO=y
+
+# --- the radio module's userland stack ---------------------------------------------------
+# The EFR32MG21 on the fuart (ttyS1) runs the user's own firmware; the kernel offers what a stack on it asks for
+# and attaches nothing. TUN for a Thread border router's wpan interface; Bluetooth LE with the H:4 UART line
+# discipline, for btattach on the fuart or on a pty a host-controller bridge opens (BR/EDR off: the module is
+# LE only); the crypto bluez's LE pairing uses through AF_ALG; IPv6 multicast routing and route information
+# options for the border router; ipset and the xtables matches its firewall uses, on nftables through
+# NFT_COMPAT (iptables' nft backend; the legacy iptables tables stay off). Not on the boot path: built in
+# because the kernel carries no modules.
+CONFIG_TUN=y
+CONFIG_RFKILL=y
+CONFIG_BT=y
+CONFIG_BT_LE=y
+# CONFIG_BT_BREDR is not set
+CONFIG_BT_HCIUART=y
+CONFIG_BT_HCIUART_H4=y
+CONFIG_CRYPTO_ECDH=y
+CONFIG_CRYPTO_ECB=y
+CONFIG_CRYPTO_CMAC=y
+CONFIG_CRYPTO_USER_API_HASH=y
+CONFIG_CRYPTO_USER_API_SKCIPHER=y
+CONFIG_CRYPTO_USER_API_AEAD=y
+CONFIG_IPV6_ROUTER_PREF=y
+CONFIG_IPV6_ROUTE_INFO=y
+CONFIG_IPV6_MROUTE=y
+CONFIG_IP_SET=y
+CONFIG_IP_SET_HASH_NET=y
+CONFIG_NETFILTER_XT_SET=y
+CONFIG_NETFILTER_XT_MATCH_PKTTYPE=y
+# The legacy sysfs GPIO interface beside the character device, for the user's scripts on the module's lines.
+CONFIG_GPIO_SYSFS=y

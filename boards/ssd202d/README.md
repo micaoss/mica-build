@@ -46,6 +46,67 @@ SPL (with the vendor IPL's `IPLC` header) at +0x0, `u-boot.img` at +0xC0000, the
 U-Boot (the `ssd202d-uboot-tools` row, mica-uboot's mirror `u-boot/v2026.07`). The board is not a release target (`BOARD_RELEASE_TARGET=0`); its one product, `ssd202d.basic`
 (`products/basic/product.env`), runs OpenRC.
 
+## The radio module
+
+The EFR32MG21 (a Tuya ZS3L module) sits on the fuart, `/dev/ttyS1` (`root:dialout 0660`, mdev), 460800 baud with
+RTS/CTS, without DMA (the device tree's `&fuart`; the console is `pm_uart`, `ttyS0`). Its firmware is the
+user's own, and nothing in the image talks to it: no unit attaches the UART, so it is a plain tty for whatever
+stack runs on it. Two SoC lines drive it, left to userspace: nothing in the device tree claims them, and it
+names them (`gpio-line-names`) on the `gpio-msc313` chip:
+
+| Line | Pad | Name | What it does |
+|---|---|---|---|
+| 10 | GPIO47 (`UART0_RX`) | `radio-reset` | the module's reset, active low |
+| 11 | GPIO48 (`UART0_TX`) | `radio-boot-select` | low as the reset is released: the module's bootloader |
+
+The pin controller has no pull settings for these pads, so until userspace drives them they are undriven inputs
+and the module's own pulls decide (the EFR32's reset has an internal pull-up, so the module runs its application).
+
+The kernel offers what a radio stack asks for, built in: TUN (`/dev/net/tun`, a Thread border router's `wpan0`),
+Bluetooth LE with the H:4 UART line discipline and rfkill, the AF_ALG crypto bluez uses, IPv6 multicast routing
+and route information options, and ipset with the `set` and `pkttype` matches on nftables (`NFT_COMPAT`, for
+iptables' nft backend; the legacy iptables tables are off). The image carries no system Bluetooth (no `bluetooth`
+feature, no bluez): Bluetooth is the user's stack's, `btattach` and `bluetoothd` included, and the kernel only
+offers it.
+
+When the module (or a host-controller bridge on a pty) presents an HCI over H:4, attach it by hand
+(`/sys/class/rfkill/rfkill*/soft` holds a soft block):
+
+```sh
+btattach -B /dev/ttyS1 -P h4 -S 460800 &     # or -B <the bridge's pty>
+bluetoothctl show                             # hci0
+```
+
+The legacy sysfs GPIO interface is on beside the character device (`/dev/gpiochip*`, `root:gpio 0660`). A
+line's sysfs number is its chip's base plus the line; the base is assigned at boot (512 is expected for
+`gpio-msc313`, not guaranteed), so look it up by the chip's label. As root:
+
+```sh
+chip=$(dirname "$(grep -lx gpio-msc313 /sys/class/gpio/gpiochip*/label)")
+base=$(cat "$chip/base")
+reset=$((base + 10)) boot=$((base + 11))
+for n in $reset $boot; do echo $n > /sys/class/gpio/export; done
+echo high > /sys/class/gpio/gpio$reset/direction          # an output, driven high: the module runs
+echo high > /sys/class/gpio/gpio$boot/direction
+cat /sys/class/gpio/gpio$reset/value
+```
+
+`direction` takes `high` or `low` to make a line an output at that level without a glitch; `in` releases it
+(undriven again). A reset into the module's application, with boot-select high: `echo 0 >
+/sys/class/gpio/gpio$reset/value; sleep 0.1; echo 1 > /sys/class/gpio/gpio$reset/value`. Into its bootloader:
+
+```sh
+echo 0 > /sys/class/gpio/gpio$boot/value     # 1. boot-select low
+echo 0 > /sys/class/gpio/gpio$reset/value    # 2. reset low
+sleep 0.1
+echo 1 > /sys/class/gpio/gpio$reset/value    # 3. reset high: the module starts its bootloader
+sleep 0.1
+echo 1 > /sys/class/gpio/gpio$boot/value     # 4. release boot-select
+```
+
+`echo <n> > /sys/class/gpio/unexport` gives a line back. The character device does the same without sysfs, by
+name: `gpioset`/`gpioget` (libgpiod, from the user's stack) with `radio-reset` and `radio-boot-select`.
+
 ## Flashing
 
 The image is the raw 128 MiB main area (no OOB, on-die ECC on): `make product PRODUCT=ssd202d.basic` with
