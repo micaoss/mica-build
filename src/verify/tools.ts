@@ -30,6 +30,7 @@ import { existsSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:f
 import { dirname, join, resolve } from 'node:path'
 import { resolve as resolveSelector } from '../locks/inputs.ts'
 import { inputs } from '../locks/inputs.ts'
+import { hostPath } from '../shared/host-path.ts'
 
 /** The image key every route below resolves through src/locks/inputs.ts (mica-build-tools). */
 export const TOOL_IMAGE_KEY = 'upstream:alpine:3.24.1'
@@ -515,9 +516,9 @@ async function createContainerRuntime(
     // the outer rw mount is the one that carries it and this one is dropped.
     if (dir.startsWith(`${workDir}/`)) continue
     seen.add(dir)
-    mounts.push('-v', `${dir}:${dir}:ro`)
+    mounts.push('-v', `${hostPath(dir)}:${dir}:ro`)
   }
-  mounts.push('-v', `${workDir}:${workDir}`)
+  mounts.push('-v', `${hostPath(workDir)}:${workDir}`)
 
   const name = `mica-verify-tools-${process.pid}-${runtimeSeq++}`
   installExitHook()

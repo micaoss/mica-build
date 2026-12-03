@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { createPrivateKey } from 'node:crypto'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import { artifactFile, packSupport, type ContentSigning } from './component-build.ts'
 import { canonicalJson, componentId, type BootIdentity, type KernelComponent } from './components.ts'
 import type { Toolbox } from './toolbox.ts'
@@ -17,6 +17,7 @@ import { MODULE_SIG_ENFORCEMENT, signsModules, untrustedSigner } from './module-
 import { ARCH, type Arch } from '../rootfs/runtime/arch.ts'
 import { coreCarriesDataEncryption, type DataEncryption, policyProblem } from '../product/data-encryption.ts'
 import { type Watchdog, watchdogProblem } from '../product/watchdog.ts'
+import { hostPath } from '../shared/host-path.ts'
 
 export type { Profile }
 
@@ -62,8 +63,8 @@ function runTools(image: string, mounts: string[], command: string[], platform =
 function packageBoot(mode: 'kernel' | 'firmware' | 'fit', input: string, output: string, signing: ContentSigning, efiArch: 'X64' | 'AA64' | undefined) {
   if (mode !== 'fit' && efiArch === undefined) throw new Error(`The ${mode} boot object is EFI, and the board's architecture has no EFI target`)
   runTools(mode === 'fit' ? FIT_TOOLS : BOOT_TOOLS[efiArch!],
-    ['-v', `${resolve(input)}:/input:ro`, '-v', `${resolve(output)}:/output`,
-      '-v', `${resolve(signing.key)}:/signing/key.pem:ro`, '-v', `${resolve(signing.certificate)}:/signing/cert.pem:ro`],
+    ['-v', `${hostPath(input)}:/input:ro`, '-v', `${hostPath(output)}:/output`,
+      '-v', `${hostPath(signing.key)}:/signing/key.pem:ro`, '-v', `${hostPath(signing.certificate)}:/signing/cert.pem:ro`],
     ['bash', ...(mode === 'fit' ? ['/tools/fit.sh'] : ['/tools/kernel.sh', mode, efiArch!.toLowerCase()])],
     mode === 'fit' ? fitToolsPlatform() : TOOLS_PLATFORM)
 }
@@ -220,7 +221,7 @@ export async function packKernel(inputs: KernelInputs, tb: Toolbox): Promise<Ker
       }
       const regulatoryTrust = join(kernelDirectory, 'regdb-certs.pem')
       artifactFile(regulatoryTrust)
-      runTools(FIT_TOOLS, ['-v', `${resolve(firmware)}:/output`, '-v', `${resolve(regulatoryTrust)}:/regdb-certs.pem:ro`],
+      runTools(FIT_TOOLS, ['-v', `${hostPath(firmware)}:/output`, '-v', `${hostPath(regulatoryTrust)}:/regdb-certs.pem:ro`],
         ['sh', '/tools/regdb.sh', '/regdb-certs.pem', '/output'], fitToolsPlatform())
       copyFileSync(join(REPO_ROOT, '_out', 'boards', board, 'component-copyright'), join(firmware, 'mica-component-copyright'))
     }

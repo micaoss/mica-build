@@ -1,4 +1,4 @@
-.PHONY: os-unit-test os-board-fact-lint product-repart-test help kernels firmware board-preflight board-pool board-package-gate board-offline board-publish board-check board-lint mirror-test logo-fixtures-test floor-fixtures-test publish-test version-guard-test trust-stage-test ci-outputs-test uboot-env-test board-contract-test board-interfaces-test boot-gates-test kernel-features-test kernel-config-test kernel-cmdline-test board-tests bench-test os-apid-api-spec-pins os-apid-api-test os-bare-host-gate os-boot-test os-boot-tools os-build-test os-components os-devkeys os-pool os-factory-root-gate os-fit-records-test os-host-toolchain-lint os-host-toolchain-lint-test os-image os-install-closure-gate os-layout-lint os-netavark-kernel-test os-repart-test os-rootfs os-rootfs-manifest-test os-product-test os-board-name-lint os-board-name-lint-test os-session-probe os-soname-scan product product-verify products lifecycle-uefi os-shell-pipefail-lint os-smoke-negative-test os-smoke-test os-verify os-verify-test board-fetch board-fetch-all os-pool-check os-pool-test os-package-gate-test os-offline-chain-test offline-chain
+.PHONY: os-unit-test os-board-fact-lint product-repart-test help kernels firmware board-preflight board-pool board-package-gate board-offline board-publish board-check board-lint mirror-test logo-fixtures-test floor-fixtures-test publish-test version-guard-test trust-stage-test ci-outputs-test uboot-env-test board-contract-test board-interfaces-test boot-gates-test kernel-features-test kernel-config-test kernel-cmdline-test board-tests bench-test os-apid-api-spec-pins os-apid-api-test os-bare-host-gate os-boot-test os-boot-tools os-build-test os-components os-devkeys os-pool os-factory-root-gate os-fit-records-test os-host-toolchain-lint os-host-toolchain-lint-test os-mount-source-lint os-image os-install-closure-gate os-layout-lint os-netavark-kernel-test os-repart-test os-rootfs os-rootfs-manifest-test os-product-test os-board-name-lint os-board-name-lint-test os-session-probe os-soname-scan product product-verify products lifecycle-uefi os-shell-pipefail-lint os-smoke-negative-test os-smoke-test os-verify os-verify-test board-fetch board-fetch-all os-pool-check os-pool-test os-package-gate-test os-offline-chain-test offline-chain
 
 # Mica OS top-level build entry. Heavy lifting stays in each component; this file
 # only routes. The boards are the directories under boards/ with a board.env
@@ -62,6 +62,7 @@ help:
 	@echo "  os-repart-test      prove first-boot repart growth grows DATA and cannot wipe the loader (privileged docker)"
 	@echo "  os-host-toolchain-lint  no compiler, filesystem maker or assembler runs on the host (mica:docs/design/build.md section 0)"
 	@echo "  os-host-toolchain-lint-test  plant a host invocation, a stale exemption and a broken declaration; require each red"
+	@echo "  os-mount-source-lint  every docker bind source is a host-visible path (hostPath / a shell expansion), and the lint goes red on planted ones"
 	@echo "  os-bare-host-gate   clone HEAD into the pinned docker-cli image and build from it (docker)"
 	@echo "  os-verify-test      run the verify bun+TypeScript suite (typecheck + bun test)"
 	@echo "  os-build-test       run the build bun+TypeScript suite: board geometry and the toolset wrappers (docker)"
@@ -322,6 +323,12 @@ os-shell-pipefail-lint:
 # No docker beyond bin/bun.sh's own route: bun and git.
 os-host-toolchain-lint:
 	bash bin/bun.sh tests/gates/host-toolchain-lint.ts
+
+# Every docker bind source is a host-visible path: ${hostPath(...)} in TypeScript, an expansion in shell, never a
+# literal such as an image-internal engine path (tests/gates/mount-sources.test.ts, which also plants each refused
+# shape and requires it red). The engine runs from a host-visible checkout (docs/plan/20261203-1500-board-repos-r3.md).
+os-mount-source-lint:
+	bash bin/bun.sh src/cli.ts test tests/gates/mount-sources.test.ts
 
 # The check on that check. Fifteen cases, each planting ONE defect in a
 # throwaway git checkout and requiring the lint to go red naming it -- plus two

@@ -133,6 +133,8 @@ jobs:
         run: make os-host-toolchain-lint
       - name: ...and that check can still go red
         run: make os-host-toolchain-lint-test
+      - name: Every docker bind source is a host-visible path, and the lint goes red on a planted one
+        run: make os-mount-source-lint
       - name: No board name in the engine
         run: make os-board-name-lint
       - name: ...and that lint can still go red

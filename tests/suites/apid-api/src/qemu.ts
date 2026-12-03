@@ -5,6 +5,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { seedArguments, seedDataImage } from '../../../../src/image/seed-data.ts'
 import { loadBoardFacts } from '../../../../src/image/board-facts.ts'
+import { hostPath } from '../../../../src/shared/host-path.ts'
 
 interface QemuArch {
   readonly binary: string
@@ -128,7 +129,7 @@ async function main(): Promise<void> {
   // namespaces and their own idea of the time.
   const name = `ai-agent-mica-api-${board}-${randomUUID().slice(0, 8)}`
   const dockerArgs = ['run', '--rm', '--label', 'ai-agent=true', '--name', name,
-    '--network', env.MICA_QEMU_NETWORK ?? 'traefik', '-v', `${runDir}:/w`,
+    '--network', env.MICA_QEMU_NETWORK ?? 'traefik', '-v', `${hostPath(runDir)}:/w`,
     '-e', `MEM=${integer(env.MICA_QEMU_MEM, 2048)}`, '-e', `RUN_SECONDS=${integer(env.MICA_QEMU_RUN_SECONDS, 2400)}`]
   let hostfwd = ''
   if (env.MICA_QEMU_FORWARD === '1') {

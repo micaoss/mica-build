@@ -1,15 +1,18 @@
 import { expect, test } from 'bun:test'
 import { generateKeyPairSync } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { packBootFirmware } from './kernel-package.ts'
 
 test.each([
   ['uefi-x64', 'amd64', 'BOOTX64.EFI'],
   ['uefi-arm64', 'arm64', 'BOOTAA64.EFI'],
 ] as const)('%s firmware uses its target boot tools', (board, arch, filename) => {
-  const work = mkdtempSync(join(tmpdir(), 'mica-boot-route-'))
+  // Under the tree's .tmp, not the system temporary directory: the argv names it as a bind source, and on bin/bun.sh's
+  // container route a bind source must be a host-visible path (src/shared/host-path.ts).
+  const scratch = join(resolve(import.meta.dir, '../..'), '.tmp')
+  mkdirSync(scratch, { recursive: true })
+  const work = mkdtempSync(join(scratch, 'mica-boot-route-'))
   const previous = process.env.PATH
   try {
     writeFileSync(join(work, 'docker'), `#!/bin/sh

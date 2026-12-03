@@ -18,6 +18,7 @@ import { ARTIFACTS, artifactsForPackages, pinCoverageFaults, unclaimedFaults, ty
 import type { Pin } from './smoke-pins.ts'
 import { readProductEnv, productBuildDir } from './product-env.ts'
 import { REPO_ROOT } from './paths.ts'
+import { hostPath } from '../shared/host-path.ts'
 
 /** One executed command, and everything the runner is allowed to know about it. */
 export interface ExecResult {
@@ -1049,7 +1050,7 @@ export function dockerArgv(ref: string, argv: readonly string[], cores?: string)
     // network if a later register entry runs one.
     '--network',
     'none',
-    ...(cores === undefined ? [] : coreBinds(cores).flatMap(([source, target]) => ['-v', `${source}:${target}:ro`])),
+    ...(cores === undefined ? [] : coreBinds(cores).flatMap(([source, target]) => ['-v', `${hostPath(source)}:${target}:ro`])),
     ref,
     ...argv,
   ]

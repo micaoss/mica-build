@@ -16,6 +16,7 @@ import { $ } from 'bun'
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { resolveImage } from './images.ts'
+import { hostPath } from '../shared/host-path.ts'
 
 // THERE IS ONE ROUTE, AND IT IS THE CONTAINER. Every tool this file runs is a
 // producer by mica:docs/design/build.md section 0 -- sgdisk, mtools, mke2fs,
@@ -218,12 +219,12 @@ export class Toolbox {
       // never remount a writable descendant over that protection.
       for (const [path, readOnly] of [...modes].sort(([a], [b]) => a.length - b.length)) {
         if (protectedParents.some(parent => path.startsWith(parent))) continue
-        mountArgs.push('-v', `${path}:${path}${readOnly ? ':ro' : ''}`)
+        mountArgs.push('-v', `${hostPath(path)}:${path}${readOnly ? ':ro' : ''}`)
         if (readOnly) protectedParents.push(path.endsWith('/') ? path : `${path}/`)
       }
     }
     else {
-      for (const m of options.mounts ?? []) mountArgs.push('-v', `${m}:${m}`)
+      for (const m of options.mounts ?? []) mountArgs.push('-v', `${hostPath(m)}:${m}`)
     }
 
     // --rm with -d so a container this process never gets to close is removed

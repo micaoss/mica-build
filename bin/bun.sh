@@ -147,6 +147,9 @@ host_path() {
     esac
 }
 MOUNTS=(-v "$(host_path "${REPO_ROOT}"):${REPO_ROOT}" -v "${DOCKER_SOCK}:/var/run/docker.sock")
+# Every root mounted at its own path, handed in as MICA_HOST_VISIBLE: src/shared/host-path.ts refuses a bind source
+# outside them, since the host daemon would hand the sibling an empty directory for it.
+VISIBLE=("${REPO_ROOT}")
 # The docker client's configuration directory, where buildx keeps its builder instances and a login its
 # credentials: mounted at its own path, so the client inside is the client on this host -- a builder the
 # package gate creates here is the one src/pool/build.ts builds on inside, and one created inside outlives
@@ -156,6 +159,7 @@ DOCKER_CONFIG_DIR="${DOCKER_CONFIG:-${HOME}/.docker}"
 HANDED=("${REPO_ROOT}/.tmp" "${REPO_ROOT}/tmp" "${REPO_ROOT}/_out" "${REPO_ROOT}/.work" "${REPO_ROOT}/node_modules")
 if [ -d "${DOCKER_CONFIG_DIR}" ]; then
     MOUNTS+=(-v "$(host_path "${DOCKER_CONFIG_DIR}"):${DOCKER_CONFIG_DIR}" -e "DOCKER_CONFIG=${DOCKER_CONFIG_DIR}")
+    VISIBLE+=("${DOCKER_CONFIG_DIR}")
     HANDED+=("${DOCKER_CONFIG_DIR}")
 fi
 # The epilogue: what the command left in the scratch directories -- and in the docker client's configuration
@@ -180,7 +184,7 @@ PREFLIGHT=("${REPO_ROOT}/package.json" "${REPO_ROOT}/src/cli.ts")
 for d in $(awk -F= '/^CHECKOUT=/ { print $2 }' "${REPO_ROOT}"/locks/pins/*.pin 2>/dev/null | sort -u); do
     [ -d "${d}" ] || continue
     case "${d}/" in "${REPO_ROOT}/"*) continue ;; esac
-    MOUNTS+=(-v "$(host_path "${d}"):${d}:ro"); PREFLIGHT+=("${d}")
+    MOUNTS+=(-v "$(host_path "${d}"):${d}:ro"); PREFLIGHT+=("${d}"); VISIBLE+=("${d}")
 done
 # The git metadata is read inside (the source identity of a release, the tree's commit on an own pool
 # row) and never written: .git -- a directory, or the gitfile of a linked worktree -- is mounted read-only
@@ -193,7 +197,7 @@ if command -v git >/dev/null 2>&1 && git -C "${REPO_ROOT}" rev-parse --git-dir >
     common_dir="$(cd "$(git -C "${REPO_ROOT}" --no-optional-locks rev-parse --path-format=absolute --git-common-dir)" && pwd -P)"
     for d in "${common_dir}" "${git_dir}"; do
         case "${d}/" in "${REPO_ROOT}/"*) continue ;; esac
-        MOUNTS+=(-v "$(host_path "${d}"):${d}:ro"); PREFLIGHT+=("${d}/HEAD")
+        MOUNTS+=(-v "$(host_path "${d}"):${d}:ro"); PREFLIGHT+=("${d}/HEAD"); VISIBLE+=("${d}")
     done
 fi
 probe="$("${DOCKER}" run --rm "${MOUNTS[@]}" "${TOOLS_IMAGE}" \
@@ -214,7 +218,7 @@ unseen="$(printf '%s\n' "${probe}" | sed -n 's/^unseen://p')"
 # the container nothing said it was GitHub Actions.
 ENV=()
 while IFS= read -r name; do
-    case "${name}" in MICA_BUN|MICA_BUN_CONTAINER|MICA_BUILD_DOCKER) continue ;; esac
+    case "${name}" in MICA_BUN|MICA_BUN_CONTAINER|MICA_BUILD_DOCKER|MICA_HOST_VISIBLE) continue ;; esac
     ENV+=(-e "${name}")
 done < <(env | sed -n 's/^\(CI\|GITHUB_ACTIONS\|GH_TOKEN\|GITHUB_TOKEN\|BUILDX_BUILDER\|BUILDKIT_PROGRESS\|MICA_[A-Za-z0-9_]*\)=.*/\1/p')
 # Announced to a terminal only: a caller that captures the command's output, stderr included, must not be
@@ -223,14 +227,15 @@ done < <(env | sed -n 's/^\(CI\|GITHUB_ACTIONS\|GH_TOKEN\|GITHUB_TOKEN\|BUILDX_B
 [ ! -t 2 ] || echo "bin/bun.sh: bun $(printf '%s\n' "${probe}" | sed -n 1p) in ${TOOLS_IMAGE} (${WHY})" >&2
 # The working directory inside is the caller's when it is under the tree (the boards' Makefiles hand relative
 # paths from boards/<board>/), and the root otherwise: a relative path means the same on both routes.
+HOST_VISIBLE="$(IFS=:; printf '%s' "${VISIBLE[*]}")"
 WORKDIR="${REPO_ROOT}"
 case "${PWD}" in "${REPO_ROOT}" | "${REPO_ROOT}"/*) WORKDIR="${PWD}" ;; esac
 run() {
     "${DOCKER}" run --rm --label ai-agent=true ${NETWORK[@]+"${NETWORK[@]}"} "${MOUNTS[@]}" -w "${WORKDIR}" \
-        -e MICA_BUILD_DOCKER=docker -e MICA_BUN_ROUTE=container ${ENV[@]+"${ENV[@]}"} -e "GIT_CONFIG_GLOBAL=${REPO_ROOT}/.tmp/gitconfig" \
+        -e MICA_BUILD_DOCKER=docker -e MICA_BUN_ROUTE=container -e "MICA_HOST_VISIBLE=${HOST_VISIBLE}" ${ENV[@]+"${ENV[@]}"} -e "GIT_CONFIG_GLOBAL=${REPO_ROOT}/.tmp/gitconfig" \
         "${TOOLS_IMAGE}" sh -c "${EPILOGUE}" sh "$@"
 }
 ! needs_install || run install --frozen-lockfile >&2
 exec "${DOCKER}" run --rm --label ai-agent=true ${NETWORK[@]+"${NETWORK[@]}"} "${MOUNTS[@]}" -w "${WORKDIR}" \
-    -e MICA_BUILD_DOCKER=docker -e MICA_BUN_ROUTE=container ${ENV[@]+"${ENV[@]}"} -e "GIT_CONFIG_GLOBAL=${REPO_ROOT}/.tmp/gitconfig" \
+    -e MICA_BUILD_DOCKER=docker -e MICA_BUN_ROUTE=container -e "MICA_HOST_VISIBLE=${HOST_VISIBLE}" ${ENV[@]+"${ENV[@]}"} -e "GIT_CONFIG_GLOBAL=${REPO_ROOT}/.tmp/gitconfig" \
     "${TOOLS_IMAGE}" sh -c "${EPILOGUE}" sh "$@"

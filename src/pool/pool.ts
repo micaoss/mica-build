@@ -49,6 +49,7 @@ import { resolve as resolveImage } from '../locks/inputs.ts'
 import { inputs, LOCKS, rows as lockRows, type Records } from '../locks/inputs.ts'
 import { discover, version as declaredVersion } from './producers.ts'
 import { ARCH_CHOICES, ARCHES, isArch } from '../rootfs/runtime/arch.ts'
+import { hostPath } from '../shared/host-path.ts'
 
 export class PoolError extends Error {}
 
@@ -273,8 +274,8 @@ export async function index(arch: string): Promise<string> {
     writeFileSync(join(work, 'rows'), (await rows(arch, records)).map(r => r.join('\t') + '\n').join(''))
     const image = resolveImage('mica-build-env:base', records)
     // dpkg-scanpackages and dpkg-deb run in mica-build-env:base, through stages/pool/index.sh (a container-side file).
-    const r = Bun.spawnSync(['docker', 'run', '--rm', '--label', 'ai-agent=true', '--network', 'none', '-v', `${dist}:/dist`, '-v', `${work}:/work:ro`,
-      '-v', `${join(REPO_ROOT, 'stages/pool/index.sh')}:/index.sh:ro`, '-w', '/dist', '-e', `ARCH=${arch}`, image, 'bash', '/index.sh'], { stdout: 'inherit', stderr: 'inherit' })
+    const r = Bun.spawnSync(['docker', 'run', '--rm', '--label', 'ai-agent=true', '--network', 'none', '-v', `${hostPath(dist)}:/dist`, '-v', `${hostPath(work)}:/work:ro`,
+      '-v', `${hostPath(join(REPO_ROOT, 'stages/pool/index.sh'))}:/index.sh:ro`, '-w', '/dist', '-e', `ARCH=${arch}`, image, 'bash', '/index.sh'], { stdout: 'inherit', stderr: 'inherit' })
     if (r.exitCode !== 0) throw new PoolError(`indexing ${dist} failed (see above)`)
   }
   finally { rmSync(work, { recursive: true, force: true }) }
