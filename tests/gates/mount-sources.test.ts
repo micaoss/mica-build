@@ -163,3 +163,30 @@ test('hostPath refuses, on the container route, a bind source outside the roots 
   expect(hostPath('/tmp/scratch', {})).toBe('/tmp/scratch')
   expect(hostPath('/work/ai/x', {})).toBe('/srv/station/work/ai/x')
 })
+
+/** The toolchain Dockerfile's findings: it may copy only the docker client and buildx from the cli stage and the two
+ * dependency manifests from the deps context (bin/toolchain-image.sh), never engine source. */
+export function toolchainFindings(text: string): string[] {
+  const out: string[] = []
+  for (const raw of text.split('\n')) {
+    const line = raw.trim()
+    if (/^ADD\b/i.test(line)) out.push(`ADD is not allowed: ${line}`)
+    if (!/^COPY\b/i.test(line)) continue
+    const from = /--from=(\S+)/.exec(line)?.[1]
+    const args = line.replace(/^COPY\s+/i, '').split(/\s+/).filter(a => !a.startsWith('--'))
+    const sources = args.slice(0, -1)
+    if (from === 'cli' && sources.every(s => s.startsWith('/usr/local/'))) continue
+    if (from === 'deps' && sources.length > 0 && sources.every(s => s === 'package.json' || s === 'bun.lock')) continue
+    out.push(`COPY of something other than the docker client or the dependency manifests: ${line}`)
+  }
+  return out
+}
+
+test('the toolchain image carries no engine source (the engine runs from a host-visible checkout)', () => {
+  expect(toolchainFindings(readFileSync(join(REPO_ROOT, 'bin/Dockerfile'), 'utf8'))).toEqual([])
+  expect(readFileSync(join(REPO_ROOT, 'bin/Dockerfile'), 'utf8')).toContain('COPY --from=deps package.json bun.lock')
+  expect(toolchainFindings('COPY --from=deps package.json bun.lock /opt/mica-toolchain/')).toHaveLength(0)
+  expect(toolchainFindings('COPY src /opt/mica-build/src')).toHaveLength(1)
+  expect(toolchainFindings('COPY --from=deps stages /opt/mica-build/stages')).toHaveLength(1)
+  expect(toolchainFindings('ADD https://example.org/engine.tar.gz /opt/')).toHaveLength(1)
+})

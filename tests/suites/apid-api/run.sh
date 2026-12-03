@@ -271,25 +271,19 @@ address_on_network() {
 # the one running QEMU.
 PORT_IMAGE=""
 resolve_port_image() {
-    local cli
-    cli="$(bash "${REPO_ROOT}/bin/mica-tools" from --ref upstream:docker:28-cli)" || return 1
     # One spelling of the tag: tests/suites/session-probe/run.sh needs the same image,
     # and a second derivation of a tag is a tag that drifts.
     PORT_IMAGE="$(bash "${SCRIPT_DIR}/port-image.sh")" || return 1
-    PORT_CLI_IMAGE="${cli}"
     return 0
 }
 
 # Built on demand and once, like verify's: nothing in `make build-env` builds
 # it, so an image produced there would be missing at exactly the moment it is
-# needed. One layer over two images that are already local, so it costs seconds.
+# needed. The published toolchain image when it exists, a local build otherwise.
 build_port_image() {
     docker image inspect "${PORT_IMAGE}" >/dev/null 2>&1 && return 0
-    note "building ${PORT_IMAGE} (the pinned bun plus the pinned docker client)"
-    docker build -q --label ai-agent=true \
-        --build-arg "MICA_BUN_IMAGE=${BUN_IMAGE}" \
-        --build-arg "MICA_DOCKER_CLI_IMAGE=${PORT_CLI_IMAGE}" \
-        -t "${PORT_IMAGE}" -f "${REPO_ROOT}/bin/Dockerfile" "${REPO_ROOT}/bin" >/dev/null
+    note "obtaining ${PORT_IMAGE} (the toolchain image: the pinned bun plus the pinned docker client)"
+    bash "${SCRIPT_DIR}/port-image.sh" --build >/dev/null
 }
 
 # How the boot engine is invoked, and the only place that decides. Both call

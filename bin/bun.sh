@@ -99,46 +99,10 @@ unix://*) DOCKER_SOCK="${DOCKER_HOST#unix://}" ;;
 esac
 [ -S "${DOCKER_SOCK}" ] || { echo "bin/bun.sh: error: ${DOCKER_SOCK} is not a socket" >&2; exit 1; }
 
-# The two image references, read straight out of locks/mica-build-env.lock: the bootstrap cannot ask the
-# tree's resolver (bin/mica-tools from runs the lock reader through this script, so a host with no bun would
-# recurse forever), and the lock's rules are checked by the first command that runs. A row is
-# `image <source> <name> <platform> <reference>`; the bun image is the index row of mica-build-env's base,
-# the client image the one reference every platform row of the upstream docker cli carries.
-lock_image() { # <source> <name>: the one reference, or a refusal
-    local refs
-    refs="$(awk -F'\t' -v s="$1" -v n="$2" '$1 == "image" && $2 == s && $3 == n && (s == "upstream" || $4 == "index") { print $5 }' \
-        "${REPO_ROOT}/locks/mica-build-env.lock" | LC_ALL=C sort -u)"
-    [ "$(printf '%s\n' "${refs}" | grep -c .)" -eq 1 ] && [[ "${refs}" == *@sha256:* ]] ||
-        { echo "bin/bun.sh: error: locks/mica-build-env.lock names no one image row ${1} ${2} by digest" >&2; return 1; }
-    printf '%s\n' "${refs}"
-}
-BUN_IMAGE="$(lock_image mica-build-env base)" || exit 1
-CLI_IMAGE="$(lock_image upstream docker:28-cli)" || exit 1
-for image in "${BUN_IMAGE}" "${CLI_IMAGE}"; do
-    # An offline pin's image (local/<repository>@sha256:) is in no registry: bin/local-build.sh loads it into the
-    # store from its checkout's layout (src/locks/local-images.ts) before anything runs here.
-    case "${image}" in
-    local/*) "${DOCKER}" image inspect "${image}" >/dev/null 2>&1 || {
-        echo "bin/bun.sh: error: ${image} is an offline build's image and not in docker's store; load it with a host bun first (bin/local-build.sh does)" >&2
-        exit 1
-    }; continue ;;
-    esac
-    "${DOCKER}" image inspect "${image}" >/dev/null 2>&1 || "${DOCKER}" pull -q "${image}" >/dev/null || {
-        echo "bin/bun.sh: error: ${image} could not be obtained; locks/mica-build-env.lock records it and this host cannot reach it" >&2
-        exit 1
-    }
-done
-# Both digests in the tag, so a bumped pin never reuses an image built from the previous one.
-stamp="$(printf '%s\n%s\n%s\n' "${BUN_IMAGE}" "${CLI_IMAGE}" "$(sha256sum "${HERE}/Dockerfile")" | sha256sum | cut -c1-16)"
-TOOLS_IMAGE="ai-agent/mica-build-bun:${stamp}"
-if ! "${DOCKER}" image inspect "${TOOLS_IMAGE}" >/dev/null 2>&1; then
-    echo "bin/bun.sh: building ${TOOLS_IMAGE} (the pinned bun plus the pinned docker client and buildx)" >&2
-    "${DOCKER}" build -q --label ai-agent=true -t "${TOOLS_IMAGE}" \
-        --build-arg "MICA_BUN_IMAGE=${BUN_IMAGE}" --build-arg "MICA_DOCKER_CLI_IMAGE=${CLI_IMAGE}" \
-        -f "${HERE}/Dockerfile" "${HERE}" >/dev/null
-fi
+# The toolchain image (bin/toolchain-image.sh): the published one for this tree's inputs when it exists, built
+# here otherwise; either way a local tag carrying the inputs stamp.
+TOOLS_IMAGE="$(MICA_BUILD_DOCKER="${DOCKER}" bash "${HERE}/toolchain-image.sh")" || exit 1
 
-# The station container sees /work and /root where the host daemon sees /srv/station/...
 host_path() {
     case "$1" in
     /work/*) printf '/srv/station/work/%s\n' "${1#/work/}" ;;
@@ -235,7 +199,13 @@ run() {
         -e MICA_BUILD_DOCKER=docker -e MICA_BUN_ROUTE=container -e "MICA_HOST_VISIBLE=${HOST_VISIBLE}" ${ENV[@]+"${ENV[@]}"} -e "GIT_CONFIG_GLOBAL=${REPO_ROOT}/.tmp/gitconfig" \
         "${TOOLS_IMAGE}" sh -c "${EPILOGUE}" sh "$@"
 }
-! needs_install || run install --frozen-lockfile >&2
+# node_modules from the toolchain image when it was installed from this very bun.lock, else a frozen install.
+if needs_install; then
+    "${DOCKER}" run --rm --label ai-agent=true ${NETWORK[@]+"${NETWORK[@]}"} "${MOUNTS[@]}" -w "${REPO_ROOT}" "${TOOLS_IMAGE}" \
+        sh -c '[ "$(cat /opt/mica-toolchain/bun.lock.sha256 2>/dev/null)" = "$(sha256sum bun.lock | cut -d" " -f1)" ] && cp -a /opt/mica-toolchain/node_modules ./node_modules' ||
+        run install --frozen-lockfile >&2
+    [ "$(id -u)" = 0 ] || "${DOCKER}" run --rm "${MOUNTS[@]}" "${TOOLS_IMAGE}" chown -R --from=0 "$(id -u):$(id -g)" "${REPO_ROOT}/node_modules" 2>/dev/null || true
+fi
 exec "${DOCKER}" run --rm --label ai-agent=true ${NETWORK[@]+"${NETWORK[@]}"} "${MOUNTS[@]}" -w "${WORKDIR}" \
     -e MICA_BUILD_DOCKER=docker -e MICA_BUN_ROUTE=container -e "MICA_HOST_VISIBLE=${HOST_VISIBLE}" ${ENV[@]+"${ENV[@]}"} -e "GIT_CONFIG_GLOBAL=${REPO_ROOT}/.tmp/gitconfig" \
     "${TOOLS_IMAGE}" sh -c "${EPILOGUE}" sh "$@"

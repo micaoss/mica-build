@@ -144,6 +144,51 @@ jobs:
       - name: Every package row is a layer of its pool manifest, at its pinned digest
         run: make os-pool-check
 
+  # The toolchain image the engine runs in (bin/toolchain-image.sh): published from main only, once per inputs
+  # stamp, built natively per architecture and joined into one index. Every bin/bun.sh container route pulls it when
+  # it exists and builds the same image itself when it does not, so no job waits for this one.
+  toolchain:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-26.04 }
+          - { arch: arm64, runner: ubuntu-26.04-arm }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Log in to the GitHub container registry
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: printf '%s' "${TOKEN}" | docker login ghcr.io -u "${ACTOR}" --password-stdin
+      - name: Build reproducibly and push toolchain-<stamp>-${{ matrix.arch }}, unless that stamp is published
+        run: |
+          docker buildx create --use --name toolchain >/dev/null
+          bash bin/toolchain-image.sh --publish "${{ matrix.arch }}"
+
+  toolchain-index:
+    needs: toolchain
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Log in to the GitHub container registry
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: printf '%s' "${TOKEN}" | docker login ghcr.io -u "${ACTOR}" --password-stdin
+      - name: Join both architectures into toolchain-<stamp>; its digest
+        run: |
+          digest="$(bash bin/toolchain-image.sh --index amd64 arm64)"
+          echo "ghcr.io/micaoss/mica-build-engine:toolchain-$(bash bin/toolchain-image.sh --stamp)@${digest}" | tee -a "${GITHUB_STEP_SUMMARY}"
+
   # The boards' own gates: shell lint, the board contract, the kernel-config
   # floor, the fixtures and every board's tests.
   boards-check:
