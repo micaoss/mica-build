@@ -1,6 +1,6 @@
 # mica-lock v1
-release	mica-podman	20261123-1821	7403c5f08c02da2eca9d5576f52b003471f0ba97
-pool	amd64	ghcr.io/micaoss/mica-podman:pool.amd64.20261123-1821@sha256:f88154c799ce463fd92e7e3ae4bd40d5e38a1d69e334c35fb0f9aec2685baf9a
-pool	arm64	ghcr.io/micaoss/mica-podman:pool.arm64.20261123-1821@sha256:23600030f003afb30dd49e0d05e13a3f964b187241a16f5ed0f07aebc432432c
-package	mica-podman	amd64	6.2.0-2	130d2973d95f1de20c9004c6a9590e8b78d0878b5b610bdc15b786c043a0d012
-package	mica-podman	arm64	6.2.0-2	3beca21d9ab9fa65824581c8c42cfd954ada861d1a743dee9baded3449a8fabd
+release	mica-podman	20261203-1341	67d17437ad7c6bd2ac5a8a5fe7ea8dd52a054163
+pool	amd64	ghcr.io/micaoss/mica-podman:pool.amd64.20261203-1341@sha256:b9bd228f1f0d63ca0644b1a259b906e5058c7ef7256aae48c0124ba273c9a7db
+pool	arm64	ghcr.io/micaoss/mica-podman:pool.arm64.20261203-1341@sha256:fdde0e4d250324ef88ada851505e78556482d117d6b12fce8c0ecccf0b2cae41
+package	mica-podman	amd64	6.2.1-1	27724765fb278ae0b209e0b376a9ff09bc62ba1f9c4c83f274f3a8b05bf59831
+package	mica-podman	arm64	6.2.1-1	8ca1c895b21814f759b78e51a6aa25fcf5d057521a87da7e24729d757644776c

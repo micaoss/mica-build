@@ -1,6 +1,6 @@
 # mica-lock v1
-release	mica-docker	20261123-1821	2369d96438d740fab15a24cc644fc52be2a90db7
-pool	amd64	ghcr.io/micaoss/mica-docker:pool.amd64.20261123-1821@sha256:ec2bc06f742d13d865534b0aec5c5029f263ec6b60bb9074f1e054e6a47c70f0
-pool	arm64	ghcr.io/micaoss/mica-docker:pool.arm64.20261123-1821@sha256:0769cfbc9954968133ceff0b1da79542ddc22c4b1619a95f907abee64381b30e
-package	mica-docker	amd64	29.10.0-1	b478ace200a3e099b95cd411dd6aea2ebcbd9deb736cce67746642b1ac79ec92
-package	mica-docker	arm64	29.10.0-1	36127f7ff79f9dd64fc6b3cf2e7e1130436b9952ab5ad456dc5f000258465354
+release	mica-docker	20261203-1337	c6c482e1bfd3d6093cc0f37c88c39778d851c160
+pool	amd64	ghcr.io/micaoss/mica-docker:pool.amd64.20261203-1337@sha256:2b0f6c073cf7d0d8b1fee5358eda4164cba6e780a869eefc5bfe30906d036351
+pool	arm64	ghcr.io/micaoss/mica-docker:pool.arm64.20261203-1337@sha256:a1b9e9cebdb0d3dd282b6f292c6d3bd165d557513cc59ee70466197ddeef6a78
+package	mica-docker	amd64	29.10.1-1	de46eec575f4b5313c4f05d36f22a847af5b29f6e46a8d2681909f3c9490b752
+package	mica-docker	arm64	29.10.1-1	390f076c286c3e6c1f7301badc35d1c55b9c7550564a76eeecd63d1c8afd7def
