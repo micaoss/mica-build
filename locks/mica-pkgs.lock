@@ -1,17 +1,17 @@
 # mica-lock v1
-release	mica-pkgs	20261111-1454	3a20f4cdefe56af1f8733f735117fe23a3d52aed
-pool	amd64	ghcr.io/micaoss/mica-pkgs:pool.amd64.20261111-1454@sha256:137a9f695749757452e30820a94b3854d5f416167c5c31bb8c1b1162e356533c
-pool	arm64	ghcr.io/micaoss/mica-pkgs:pool.arm64.20261111-1454@sha256:ebba9f9a3174397b30e14c575a552fe289adb5eb1cd2bdb4ed8a0207358d28b7
-pool	armhf	ghcr.io/micaoss/mica-pkgs:pool.armhf.20261111-1454@sha256:76ebb023270d1bd1f934d6b3c3c68de1ff830ea063ba9422062e974da90ecc6d
-package	mica-gce-agent	amd64	0.0.1-2	2839d18e39f8d003394c537669384f81935838a3900a399ee6b89505812f46e1
-package	mica-gce-agent	arm64	0.0.1-2	ee6dbb1ab8cb9ad6bd767eb13f93af1c66c491b3ea79b3aeb77d048b22e6f9dd
-package	mica-gce-agent	armhf	0.0.1-2	924e40c41ea5bd5d93d0336886d71e1c616f3da9d4e53e7e8172ad8407f1361f
-package	mica-mqtt-broker	amd64	0.0.1-5	3c0c614ca35f971cc29ac47a05d5cd4d647ddd8034ad2e2df0c5f110eec3d19c
-package	mica-mqtt-broker	arm64	0.0.1-5	7b98e0a550bdd60b80ef1f9a72bf714cffdbadd1def107f17be330006b05cbd0
-package	mica-mqtt-broker	armhf	0.0.1-5	1ad7ab8fcf3c587d355ea0568bb32d0c5427d6d778633114423029e29100c09b
-package	mica-mqttd	amd64	0.0.1-5	217f1aa5eebea81dc44897f5445e897fc2467c378ee0ab2bcb3ef0763bbabbda
-package	mica-mqttd	arm64	0.0.1-5	9a0c1207c1b1e62791987b61d26f131bb1038ab20eb6eb3902caadb746a33f76
-package	mica-mqttd	armhf	0.0.1-5	34fde8fc497f5320fba989129d7211e8fc9f3567b3c209fd11ece0409fa354c6
-package	mica-sftp-server	amd64	0.0.1-4	7d3ca5888c6cecafa7f93cc288e41ab7aac854a2bed25c6189bec5f4fdaef037
-package	mica-sftp-server	arm64	0.0.1-4	c0c066a31e50d205a18c8bc029f210e29560475596b9c2248c062d1bf41b340a
-package	mica-sftp-server	armhf	0.0.1-4	d71fba448170c58448fc2ac73f947e06451d54c7e95a1f8b3d578015552e987f
+release	mica-pkgs	20261203-1806	892e9456a4ffc6f034bc9032be1dd87cca8f34ea
+pool	amd64	ghcr.io/micaoss/mica-pkgs:pool.amd64.20261203-1806@sha256:c7c33c680ffd05424ac4c6669ef656a7e73c513b5bb49ce6adaa7725d5fd3e99
+pool	arm64	ghcr.io/micaoss/mica-pkgs:pool.arm64.20261203-1806@sha256:6ab68a1a7011f802ea6ffebd4bac3c2fe096c2fcba0de71365edb95d6de27d5b
+pool	armhf	ghcr.io/micaoss/mica-pkgs:pool.armhf.20261203-1806@sha256:5beb410c99337f11de242dedb377de376c4bcf2adcb70b5979b835a4a86fb04c
+package	mica-gce-agent	amd64	0.0.1-3	3aad7f7202f8c3f632b358673aa642427a777cf0cebb42f878c0ece79baed873
+package	mica-gce-agent	arm64	0.0.1-3	51cd9e83b5fa0ba8656a0b6335e34891d72eec2e1ca02e86996b5bd22c7b05a1
+package	mica-gce-agent	armhf	0.0.1-3	9054263085ea1e302a41e808df3419e61d76fb99fc301e601cdf4deb0d5244b4
+package	mica-mqtt-broker	amd64	0.0.1-6	9c4e0a30655a2aeddf5ed26b9e8446d30cac9a94b82229f4c2335b091130c5af
+package	mica-mqtt-broker	arm64	0.0.1-6	afc20da13a0db7d2d4c5ff9a0047685379c5ca54c3c9d272b7963e0d2a503c4e
+package	mica-mqtt-broker	armhf	0.0.1-6	9baa46f6767f7f8eba5ba6df1c80ba6c9bdfee0ca3ce3af081379ab78734b667
+package	mica-mqttd	amd64	0.0.1-6	b484acb0c114995cb00491cd3d89c3b0104c4570b6b4c59a56242e7e6ac831fe
+package	mica-mqttd	arm64	0.0.1-6	df81fea8cda6b706074c7cbe933d5e05dc7f342175ab68d99df3fd73ba2514ea
+package	mica-mqttd	armhf	0.0.1-6	83d4f85c715df7697cf4377313a0c44245dee1c0029bbf441f7fd286d9e97cff
+package	mica-sftp-server	amd64	0.0.1-5	8a9201575ee422ebb140e383518d4f35310b7271bd40ce57f53b05a0b9613e4d
+package	mica-sftp-server	arm64	0.0.1-5	7d809da43778f0b608f09700aea5418d2b16cbde2272270293bde5b2b944f790
+package	mica-sftp-server	armhf	0.0.1-5	56e426cbb5e9a1f78cba0da204e0f6a9be5b16b8086a23d8e20f48defa797976

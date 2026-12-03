@@ -1,23 +1,23 @@
 # mica-lock v1
-release	mica-core	20261124-0755	3361bee4264dc0aaa0c5ca368db6e9eb5f2ecd49
-pool	amd64	ghcr.io/micaoss/mica-core:pool.amd64.20261124-0755@sha256:4fd0015e5d5017f4ecc95283889083b340bbd263dfb7d536fab0497c70a78d65
-pool	arm64	ghcr.io/micaoss/mica-core:pool.arm64.20261124-0755@sha256:67a110ee86c1625a14914c354d0c1e6089f67e1d81f5cceafe264caebbb267a6
-pool	armhf	ghcr.io/micaoss/mica-core:pool.armhf.20261124-0755@sha256:be18463cce57dcad7536152790cbe888f9254eedecc83c320e25224ce7e01f17
-package	mica-deploy	amd64	0.0.9-1	d32023b64a949a97e03b8993e1108eb28e3ebff14711384c63de575e7b3daf0d
-package	mica-deploy	arm64	0.0.9-1	10abc6dc3b79349336e000bee82af4c0995d88ed8bd85f8f9f578d478d1d0f35
-package	mica-deploy	armhf	0.0.9-1	3b92eee12ee865d055825282d4c0c64c265cfc0835753111bb3719914c0101e3
-package	mica-lifecycle	amd64	0.0.9-1	7dd80d310539273f0777236b5eaf3a7c640bd27f08dca57cc03239fc11338c38
-package	mica-lifecycle	arm64	0.0.9-1	1228d8d79b22ff2fca2f190c9995750e3261ea192d89480cbc392f82f1cfeaa0
-package	mica-lifecycle	armhf	0.0.9-1	95a2fbd52a026eedef66b62a5622cbcb096a8a1c85a05d4d9ada7bebf68e8763
-item	core.img	mica-apid-ui	amd64	0.0.9	bdb3559090d5a577e3b309cf1a480f88ae1cb60fd4cdea06a1d322feffd99a9e
-item	core.img	mica-apid-ui	arm64	0.0.9	bdb3559090d5a577e3b309cf1a480f88ae1cb60fd4cdea06a1d322feffd99a9e
-item	core.img	mica-apid-ui	armhf	0.0.9	bdb3559090d5a577e3b309cf1a480f88ae1cb60fd4cdea06a1d322feffd99a9e
-item	core.img	micad	amd64	0.0.9	beb7f1b7bdfb2bc179be5f95bf1e0aa07a02f016b8443ab5cd9ee4712fe964d5
-item	core.img	micad	arm64	0.0.9	a16fcd4f581afdd8876ba8541dc6da7ad2609ec0120bf5663d419350805fc9b3
-item	core.img	micad	armhf	0.0.9	2d64c6fcae65010dbf0ab8d22281bb61613e3e4cdfbd7ffbf07b9f0116331595
-item	core.json	mica-apid-ui	amd64	0.0.9	db28270c80fe46f22a263a84e91ebad98d2fe74c33ba0864b10fc4f313637c1a
-item	core.json	mica-apid-ui	arm64	0.0.9	327546b38e7d5c9767396dd1674f2798ad6d2dee904cc0bd90d6ed04b0de7a47
-item	core.json	mica-apid-ui	armhf	0.0.9	fdab687dca065516872b7420c854cbdf2a4ed567075a7413cad0d4bf323664a8
-item	core.json	micad	amd64	0.0.9	f414e120e87949e572f8e1d866c6891063d206a577ee9c97ba34171a41e71e13
-item	core.json	micad	arm64	0.0.9	93d9359758368acce9be5032ff4d38a0e73f568f2479c8a095da7f431d155d56
-item	core.json	micad	armhf	0.0.9	4d475efa673b6cb876220bd9a695ecd06a0c1bc8564080074c87ec83d5427a71
+release	mica-core	20261203-1806	1a45828e37e6a65e0a40c98f361fe27599c69596
+pool	amd64	ghcr.io/micaoss/mica-core:pool.amd64.20261203-1806@sha256:6d04b9c5b23afbda8a9e594a1c2f2dfa3d37a628e690b3c1b8b0d8e3a6f4d206
+pool	arm64	ghcr.io/micaoss/mica-core:pool.arm64.20261203-1806@sha256:6044d826f9ebb4e13baa669349621a866347445179134f80e2555c52e100c625
+pool	armhf	ghcr.io/micaoss/mica-core:pool.armhf.20261203-1806@sha256:87c3706af23685bce456b15d6468f7fd18ae1f2836b9bdb697b83fbe94a2d59a
+package	mica-deploy	amd64	0.0.10-1	861b5d75da00d7383aefc3523011c87b7164353e0b7b7f6e4eb850388a020460
+package	mica-deploy	arm64	0.0.10-1	c4a7d1d35f8578c0c83baccb208d813d3cb2b032f4f908bccd3c168e7106dea2
+package	mica-deploy	armhf	0.0.10-1	55a9bdb67aa132174fe030016f70921663299e0aee8f34662fa466d7c0959864
+package	mica-lifecycle	amd64	0.0.10-1	bc97aabada4b04a284cb4b54bf453a31467528bfdfbad6256fe908df36445594
+package	mica-lifecycle	arm64	0.0.10-1	c4ebb10c9633537ed55857d46c21f5a27b837f3cd8261e111dfd01d9d0720c04
+package	mica-lifecycle	armhf	0.0.10-1	8f4ab9f790efc0c90cb3f1a8677cdb82742ca2ec90a7ee350b273a5059fa99f7
+item	core.img	mica-apid-ui	amd64	0.0.10	c573bd194d02ef5d9c41f9904fffadec18a9cf690f72d9638353ac946c57af3d
+item	core.img	mica-apid-ui	arm64	0.0.10	c573bd194d02ef5d9c41f9904fffadec18a9cf690f72d9638353ac946c57af3d
+item	core.img	mica-apid-ui	armhf	0.0.10	c573bd194d02ef5d9c41f9904fffadec18a9cf690f72d9638353ac946c57af3d
+item	core.img	micad	amd64	0.0.10	426786018b1082c8dbe532d2475a00500c2d9178ee51cbce20db3998e4e7c7a2
+item	core.img	micad	arm64	0.0.10	c1f57d9746b7bb093b717117b790d565c901420c80702c5c5a27b53d45d733eb
+item	core.img	micad	armhf	0.0.10	1fc42908c07e4286046bf08b65f46bb733f3e444512ae8fbcad6550a23e4db90
+item	core.json	mica-apid-ui	amd64	0.0.10	7a3e790d4bc3c8657c7f7bf4d8a6e80f4f7b61493b562395f331350ea1048df9
+item	core.json	mica-apid-ui	arm64	0.0.10	88bca9f7baf1c8d9c66c5e64b8edb03af356a4cdd7ac59c0e2e8f371dec196cd
+item	core.json	mica-apid-ui	armhf	0.0.10	6bc2f806091bd45364e989892f9045b8733e82143e869203456cfeb55f56c9eb
+item	core.json	micad	amd64	0.0.10	1dfd63076d8a6a7da3fb62d57284b89003f1590bda4941043236501c89f3af8e
+item	core.json	micad	arm64	0.0.10	f57e0a9eb3b59abcc252967e84349ae7ef9205f3b8f9b895e16b1f4a2b635de6
+item	core.json	micad	armhf	0.0.10	f28b9bb9ac439237ae61e2e004d7f98d2f25e2ad99dc6cf655df0d6efeb8aefb
