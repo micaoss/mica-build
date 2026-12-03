@@ -3,7 +3,8 @@
 //   bin/test-publish <hand-over directory>      (bin/local-build.sh <product> --publish-test, after staging)
 //
 //   reads   the hand-over: SHA256SUMS and every file it lists but the raw .img (testers check with
-//           `sha256sum -c --ignore-missing`), each verified against it first; the token of a res:publish user
+//           `sha256sum -c --ignore-missing`), each verified against it first; the build is named by its image, or
+//           by its update archive when the hand-over leaves the image out; the token of a res:publish user
 //           granted the namespace test, from MICA_RES_TEST_TOKEN_FILE (default /srv/micaoss/.secrets/res-test-token), sent
 //           as a header and never printed
 //   writes  test/<product>/<id>/<file> in one batch, <id> the hand-over's git id out of the image's name
@@ -82,8 +83,13 @@ export async function plan(dirArg: string, known: (product: string) => boolean =
     if (m === null) die(`${sums}: '${l}' is not a line of sha256sum`)
     return { sha256: m[1]!, name: m[2]! }
   })
-  const ids = [...new Set(listed.map(f => imageId(f.name)).filter(i => i !== undefined).map(i => `${i.product} ${i.id}`))]
-  if (ids.length === 0) die(`${sums} lists no image mica-<product>-<version>+git<id>-<n>.img.gz`)
+  let ids = [...new Set(listed.map(f => imageId(f.name)).filter(i => i !== undefined).map(i => `${i.product} ${i.id}`))]
+  // A hand-over may leave its image out (one whose bytes may not be published) and carry the update archive alone.
+  if (ids.length === 0) {
+    ids = [...new Set(listed.map(f => /\.micaupd$/.test(f.name) ? imageId(f.name.replace(/\.micaupd$/, '.img.gz')) : undefined)
+      .filter(i => i !== undefined).map(i => `${i.product} ${i.id}`))]
+  }
+  if (ids.length === 0) die(`${sums} lists no image mica-<product>-<version>+git<id>-<n>.img.gz, nor its update archive`)
   if (ids.length > 1) die(`${sums} lists images of more than one build: ${ids.join(', ')}`)
   const [product, id] = ids[0]!.split(' ') as [string, string]
   if (!known(product)) die(`${product}, out of the image's name, is no product of this tree`)

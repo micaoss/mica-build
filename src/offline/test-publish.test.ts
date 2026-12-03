@@ -199,6 +199,11 @@ describe('the update source', () => {
     const chunk = await res.fetch(`${DOWNLOAD}/test/${dir}/chunks/${first.sha256}`)
     expect(sha(new Uint8Array(await chunk.arrayBuffer()))).toBe(first.sha256)
     expect(urls).toContain(`${DOWNLOAD}/test/${dir}/ (update source)`)
+    // An update archive alone (no image: one whose bytes may not be published) names the build itself.
+    const alone = await plan(handover('update-only', { [`${IMG}.micaupd`]: new Uint8Array(archive()), 'verify.log': 'RESULT: PASS\n' }), known)
+    expect([alone.product, alone.id, alone.update?.name]).toEqual(['cx3576.full', 'git38cd20ceaf6e', `${IMG}.micaupd`])
+    expect(alone.files.map(f => f.name)).toEqual(['verify.log', 'SHA256SUMS'])
+    await expect(plan(handover('nothing', { 'verify.log': 'RESULT: PASS\n' }), known)).rejects.toThrow('lists no image')
     await expect(plan(handover('two-archives', { ...files, [`${IMG}.micaupd`]: 'a', [`${IMG}.root.micaupd`]: 'b' }), known)).rejects.toThrow('more than one update archive')
   })
 })
