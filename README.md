@@ -38,7 +38,7 @@ one release lock and pin per producer, each the producer's latest release:
 | `tests/` | The gates (`tests/gates/`), the suites and labs (`tests/suites/`) and their fixtures |
 | `locks/` | The release locks and pins |
 | `bin/` | `bun.sh` (bun on the host or in the pinned image) and the mica-build-tools bootstrap |
-| `docs/` | How the engine is built: `design/packages.md` (the board packages and their pools), `design/image.md` (components, images, releases), `design/verify.md` (the image verifier) |
+| `docs/` | How the engine is built: `design/packages.md` (the board packages and their pools), `design/image.md` (components, images, releases), `design/verify.md` (the image verifier), `design/bundle.md` (the product bundle: a build split at its first signature) |
 | `meta.example/` | The shape of a product's public metadata |
 
 ## Build and verify
