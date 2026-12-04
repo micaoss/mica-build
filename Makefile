@@ -1,4 +1,4 @@
-.PHONY: os-unit-test os-board-fact-lint product-repart-test help kernels firmware board-preflight board-pool board-package-gate board-offline board-publish board-check board-lint mirror-test logo-fixtures-test floor-fixtures-test publish-test version-guard-test trust-stage-test ci-outputs-test uboot-env-test board-contract-test board-interfaces-test boot-gates-test kernel-features-test kernel-config-test kernel-cmdline-test board-tests bench-test os-apid-api-spec-pins os-apid-api-test os-bare-host-gate os-boot-test os-boot-tools os-build-test os-components os-devkeys os-pool os-factory-root-gate os-fit-records-test os-host-toolchain-lint os-host-toolchain-lint-test os-mount-source-lint os-image os-install-closure-gate os-layout-lint os-netavark-kernel-test os-repart-test os-rootfs os-rootfs-manifest-test os-product-test os-board-name-lint os-board-name-lint-test os-session-probe os-soname-scan product product-verify products lifecycle-uefi os-shell-pipefail-lint os-smoke-negative-test os-smoke-test os-verify os-verify-test board-fetch board-fetch-all os-pool-check os-pool-test os-package-gate-test os-offline-chain-test offline-chain
+.PHONY: os-unit-test os-board-fact-lint product-repart-test help kernels firmware board-preflight board-pool board-package-gate board-offline board-publish board-check board-lint mirror-test logo-fixtures-test floor-fixtures-test publish-test version-guard-test trust-stage-test ci-outputs-test uboot-env-test board-contract-test board-interfaces-test boot-gates-test kernel-features-test kernel-config-test kernel-cmdline-test board-tests bench-test os-apid-api-spec-pins os-apid-api-test os-bare-host-gate os-boot-test os-boot-tools os-build-test os-components os-devkeys os-pool os-factory-root-gate os-fit-records-test os-host-toolchain-lint os-host-toolchain-lint-test os-mount-source-lint os-image os-install-closure-gate os-layout-lint os-netavark-kernel-test os-repart-test os-rootfs os-rootfs-manifest-test os-product-test os-board-name-lint os-board-name-lint-test os-session-probe os-soname-scan product product-verify products lifecycle-uefi os-shell-pipefail-lint os-smoke-negative-test os-smoke-test os-verify os-verify-test board-fetch board-fetch-all board-tree os-pool-check os-pool-test os-package-gate-test os-offline-chain-test offline-chain
 
 # Mica OS top-level build entry. Heavy lifting stays in each component; this file
 # only routes. The boards are the directories under boards/ with a board.env
@@ -35,6 +35,7 @@ help:
 	@echo "  board-check         the boards' gates: shell lint, the board contract, the kernel-config floor, the fixtures and every board's own tests"
 	@echo "  board-fetch         assemble a board's bundle -- board.env, manifests, kernel, firmware, U-Boot -- into _out/boards/<board> (BOARD=<board>): a local build under _out/<board>/, else the latest release's component by inputs"
 	@echo "  board-fetch-all     the same for every board of boards/boards.tsv; os-pool runs it"
+	@echo "  board-tree          the tree a board from any directory is built in (BOARD_DIR=<dir>, its git checkout, clean): prints it; then make -C <tree> ..."
 	@echo "the assembly:"
 	@echo "  os-image            assemble two signed deployments (MICA_BOARD, MICA_IMAGE_RECORDS, MICA_METADATA_PUBLIC_KEYS, MICA_FIRMWARE_PACKAGE, MICA_IMAGE_OUT)"
 	@echo "  product             one product's closure: fetch, compose, sign root/kernel/firmware, two deployments, the image and the update archive into _out/products/<name> (PRODUCT=<name>; reused when its receipt is unchanged)"
@@ -487,6 +488,13 @@ board-fetch:
 	bash bin/bun.sh src/cli.ts board-pool --fetch "$(BOARD)"
 board-fetch-all:
 	bash bin/bun.sh src/cli.ts board-pool --fetch-all
+
+# A board read from any directory (src/boards/board-tree.ts): BOARD_DIR is a board's directory in its own git
+# checkout, clean. Prints the tree to build it in: a worktree of HEAD whose boards/<board>/ is that directory's
+# tracked files, so every path that identifies the board's bytes is the one boards/ gives. Then make -C <tree> ...
+board-tree:
+	@test -n "$(BOARD_DIR)" || { echo "error: BOARD_DIR=<board directory> is required" >&2; exit 1; }
+	bash bin/bun.sh src/cli.ts board-tree --board-dir "$(BOARD_DIR)"
 
 # Explicit component inputs and signing material are supplied as CLI arguments.
 os-components:
