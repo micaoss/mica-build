@@ -489,12 +489,12 @@ board-fetch:
 board-fetch-all:
 	bash bin/bun.sh src/cli.ts board-pool --fetch-all
 
-# A board read from any directory (src/boards/board-tree.ts): BOARD_DIR is a board's directory in its own git
+# A board read from any directory (bin/board-tree.sh): BOARD_DIR is a board's directory in its own git
 # checkout, clean. Prints the tree to build it in: a worktree of HEAD whose boards/<board>/ is that directory's
 # tracked files, so every path that identifies the board's bytes is the one boards/ gives. Then make -C <tree> ...
 board-tree:
 	@test -n "$(BOARD_DIR)" || { echo "error: BOARD_DIR=<board directory> is required" >&2; exit 1; }
-	bash bin/bun.sh src/cli.ts board-tree --board-dir "$(BOARD_DIR)"
+	bash bin/board-tree.sh --board-dir "$(BOARD_DIR)"
 
 # Explicit component inputs and signing material are supplied as CLI arguments.
 os-components:

@@ -61,6 +61,18 @@ on:
         description: the boards a CI change touches (ci.yml scope), space-separated; a change to this workflow's own files builds only their components, the other boards' reusable ones are reused. Empty is every board
         type: string
         default: ""
+      engine-ref:
+        description: the commit or tag of this repository (the engine) to run when a board repository calls; empty runs this repository at ref
+        type: string
+        default: ""
+      board-repo:
+        description: the board's own repository, <owner>/<name>, put in place of boards/<board> (bin/board-tree.sh); empty builds the in-tree boards, and ref is then this repository's commit
+        type: string
+        default: ""
+      board-path:
+        description: the board's directory in board-repo
+        type: string
+        default: "."
     outputs:
       built:
         description: the output tars of the components built (kernel-<board>, uboot-<board>)
@@ -81,11 +93,26 @@ jobs:
       built: ${{ steps.plan.outputs.built }}
       pool-names: ${{ steps.plan.outputs.pool-names }}
     steps:
+      - name: The caller's inputs
+        if: inputs.board-repo != ''
+        env:
+          ENGINE_REF: ${{ inputs.engine-ref }}
+          BOARD: ${{ inputs.board }}
+        run: |
+          [ -n "${ENGINE_REF}" ] || { echo "error: a board repository names the engine-ref it runs" >&2; exit 1; }
+          [ -n "${BOARD}" ] || { echo "error: a board repository names its one board" >&2; exit 1; }
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref }}
+          repository: ${{ inputs.board-repo != '' && 'micaoss/mica-build' || github.repository }}
+          ref: ${{ inputs.board-repo != '' && inputs.engine-ref || inputs.ref }}
           # The whole history: a push or pull request is compared with its base.
           fetch-depth: 0
+      - uses: ./.github/actions/board-source
+        if: inputs.board-repo != ''
+        with:
+          board-repo: ${{ inputs.board-repo }}
+          board-path: ${{ inputs.board-path }}
+          ref: ${{ inputs.ref }}
       - name: The public trust certificates, which the inputs hashes cover
         env:
           VERITY: ${{ vars.MICA_VERITY_TRUST_CERT }}
@@ -175,6 +202,13 @@ jobs:
       - uses: actions/checkout@v7
         if: matrix.board != ''
         with:
+          repository: ${{ inputs.board-repo != '' && 'micaoss/mica-build' || github.repository }}
+          ref: ${{ inputs.board-repo != '' && inputs.engine-ref || inputs.ref }}
+      - uses: ./.github/actions/board-source
+        if: matrix.board != '' && inputs.board-repo != ''
+        with:
+          board-repo: ${{ inputs.board-repo }}
+          board-path: ${{ inputs.board-path }}
           ref: ${{ inputs.ref }}
       - name: The locks of locks/, offline
         if: matrix.board != ''
@@ -242,6 +276,13 @@ jobs:
       - uses: actions/checkout@v7
         if: matrix.board != ''
         with:
+          repository: ${{ inputs.board-repo != '' && 'micaoss/mica-build' || github.repository }}
+          ref: ${{ inputs.board-repo != '' && inputs.engine-ref || inputs.ref }}
+      - uses: ./.github/actions/board-source
+        if: matrix.board != '' && inputs.board-repo != ''
+        with:
+          board-repo: ${{ inputs.board-repo }}
+          board-path: ${{ inputs.board-path }}
           ref: ${{ inputs.ref }}
       - name: The locks of locks/, offline
         if: matrix.board != ''
@@ -304,6 +345,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          repository: ${{ inputs.board-repo != '' && 'micaoss/mica-build' || github.repository }}
+          ref: ${{ inputs.board-repo != '' && inputs.engine-ref || inputs.ref }}
+      - uses: ./.github/actions/board-source
+        if: inputs.board-repo != ''
+        with:
+          board-repo: ${{ inputs.board-repo }}
+          board-path: ${{ inputs.board-path }}
           ref: ${{ inputs.ref }}
       - name: The public verity certificate the board component carries, and the driver certificate a kernel's inputs cover
         env:
@@ -348,6 +396,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          repository: ${{ inputs.board-repo != '' && 'micaoss/mica-build' || github.repository }}
+          ref: ${{ inputs.board-repo != '' && inputs.engine-ref || inputs.ref }}
+      - uses: ./.github/actions/board-source
+        if: inputs.board-repo != ''
+        with:
+          board-repo: ${{ inputs.board-repo }}
+          board-path: ${{ inputs.board-path }}
           ref: ${{ inputs.ref }}
       - name: The locks of locks/, offline
         run: bash bin/mica-tools locks check
@@ -383,8 +438,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref }}
+          repository: ${{ inputs.board-repo != '' && 'micaoss/mica-build' || github.repository }}
+          ref: ${{ inputs.board-repo != '' && inputs.engine-ref || inputs.ref }}
       # merge-multiple: a board release's one pool and CI's two arrive the same way.
+      - uses: ./.github/actions/board-source
+        if: inputs.board-repo != ''
+        with:
+          board-repo: ${{ inputs.board-repo }}
+          board-path: ${{ inputs.board-path }}
+          ref: ${{ inputs.ref }}
       - uses: actions/download-artifact@v8
         with:
           pattern: ${{ inputs.board || 'all' }}-pool-*

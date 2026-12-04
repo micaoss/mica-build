@@ -36,7 +36,6 @@ const COMMANDS: Record<string, { module: string, what: string }> = {
   'component': { module: 'src/boards/component.ts', what: 'a board\'s components: list, and stage one as its outputs.tsv lists it' },
   'board-inputs': { module: 'src/boards/inputs.ts', what: 'the inputs hash of a board component (mica.inputs)' },
   'reuse': { module: 'src/boards/reuse.ts', what: 'the published digest of a board component with these inputs, if a release carries one' },
-  'board-tree': { module: 'src/boards/board-tree.ts', what: 'the tree a board from any directory is built in: --board-dir <dir> [--out <tree>]' },
   'board-pool': { module: 'src/boards/board-pool.ts', what: 'assemble a board\'s bundle under _out/boards (list, fetch, check, kernel-dir)' },
   'ci-outputs': { module: 'src/release/ci-outputs.ts', what: 'pack a job\'s outputs under _out as one tar, or unpack the tars a job downloaded' },
   'base-packages': { module: 'src/rootfs/base-packages.ts', what: 'the Debian packages the Base lock pins for later stages: check, fetch, select' },

@@ -1,0 +1,132 @@
+name: board-suites
+# One board's own suites, from the board's bundle: its tests (boards/<board>/tests/*-test.sh and
+# */*-test.sh) and, where its Makefile has a boot-test target, its development kernel and U-Boot booted
+# under QEMU from a flash image (boards/<board>/tests/boot/run.sh). Called by a board repository's CI
+# (board-repo, board-path, engine-ref) after build-boards.yml, and runnable by hand on an in-tree board.
+# Nothing here publishes and no secret is read.
+#
+# The bundle is fetched as a product build fetches it (src/cli.ts board-pool --fetch): a component built
+# by the caller's build-boards run (its output tars, `built`) or, when that run reused it, the latest
+# release's component with the same inputs. The trust certificates are the repository variables, as
+# build-boards.yml reads them.
+on:
+  workflow_call:
+    inputs:
+      board:
+        description: the board
+        type: string
+        required: true
+      ref:
+        description: the commit or tag to test; with board-repo, that repository's
+        type: string
+        default: ""
+      scope:
+        description: the artifact scope of the caller's build-boards run (its board input, or all)
+        type: string
+        default: all
+      built:
+        description: the output tars that build-boards run built (its built output); empty fetches every component
+        type: string
+        default: ""
+      engine-ref:
+        description: the commit or tag of this repository (the engine) to run when a board repository calls
+        type: string
+        default: ""
+      board-repo:
+        description: the board's own repository, <owner>/<name>, put in place of boards/<board> (bin/board-tree.sh); empty tests the in-tree board
+        type: string
+        default: ""
+      board-path:
+        description: the board's directory in board-repo
+        type: string
+        default: "."
+  workflow_dispatch:
+    inputs:
+      board:
+        description: the in-tree board
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  suites:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: The caller's inputs
+        if: inputs.board-repo != ''
+        env:
+          ENGINE_REF: ${{ inputs.engine-ref }}
+          REF: ${{ inputs.ref }}
+        run: |
+          [ -n "${ENGINE_REF}" ] || { echo "error: a board repository names the engine-ref it runs" >&2; exit 1; }
+          [ -n "${REF}" ] || { echo "error: a board repository names the ref it tests" >&2; exit 1; }
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.board-repo != '' && 'micaoss/mica-build' || github.repository }}
+          ref: ${{ inputs.board-repo != '' && inputs.engine-ref || inputs.ref }}
+      - uses: ./.github/actions/board-source
+        if: inputs.board-repo != ''
+        with:
+          board-repo: ${{ inputs.board-repo }}
+          board-path: ${{ inputs.board-path }}
+          ref: ${{ inputs.ref }}
+      # The harness attaches its containers to the network named traefik.
+      - name: The container network the harness attaches to
+        run: docker network inspect traefik >/dev/null 2>&1 || docker network create --label ai-agent=true traefik
+      - name: The board's own tests
+        env:
+          BOARD: ${{ inputs.board }}
+        run: |
+          set -euo pipefail
+          bash bin/bun.sh src/cli.ts boards arch "${BOARD}" >/dev/null
+          shopt -s nullglob
+          for t in "boards/${BOARD}"/tests/*-test.sh "boards/${BOARD}"/tests/*/*-test.sh; do echo "bash ${t}"; bash "${t}"; done
+      - name: Whether the board boots under QEMU
+        id: boot
+        env:
+          BOARD: ${{ inputs.board }}
+        run: |
+          set -euo pipefail
+          if grep -q '^boot-test:' "boards/${BOARD}/Makefile"; then echo "boot=true" >>"${GITHUB_OUTPUT}"; else echo "${BOARD} has no boot-test target"; fi
+      - name: The public trust certificates the board's components embed
+        if: steps.boot.outputs.boot == 'true'
+        env:
+          VERITY: ${{ vars.MICA_VERITY_TRUST_CERT }}
+          BOOT: ${{ vars.MICA_BOOT_TRUST_CERT }}
+          MODULE: ${{ vars.MICA_MODULE_TRUST_CERT }}
+        run: |
+          set -euo pipefail
+          mkdir -p meta/verity meta/boot meta/modules
+          printf '%s\n' "${VERITY}" | tr -d '\r' > meta/verity/signer.cert.pem
+          printf '%s\n' "${BOOT}" | tr -d '\r' > meta/boot/signer.cert.pem
+          printf '%s\n' "${MODULE}" | tr -d '\r' > meta/modules/signer.cert.pem
+          grep -v '^#' trust-certificates.sha256 | sha256sum --strict -c - ||
+              { echo "error: the certificate variables are not the ones trust-certificates.sha256 records at this commit" >&2; exit 1; }
+      - uses: actions/download-artifact@v8
+        if: steps.boot.outputs.boot == 'true' && inputs.built != ''
+        with:
+          pattern: ${{ inputs.scope }}-{kernel,uboot}-${{ inputs.board }}
+          path: ${{ github.workspace }}/_out/ci/outputs
+          merge-multiple: true
+      - name: The board's bundle
+        if: steps.boot.outputs.boot == 'true'
+        env:
+          BOARD: ${{ inputs.board }}
+          BUILT: ${{ inputs.built }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          expected=()
+          for c in ${BUILT}; do
+            case "${c}" in kernel-"${BOARD}"|uboot-"${BOARD}") expected+=("${c}") ;; esac
+          done
+          [ "${#expected[@]}" -eq 0 ] || bash bin/bun.sh src/cli.ts ci-outputs unpack "${GITHUB_WORKSPACE}/_out/ci/outputs" "${expected[@]}"
+          bash bin/bun.sh src/cli.ts board-pool --fetch "${BOARD}"
+      - name: The QEMU lab image
+        if: steps.boot.outputs.boot == 'true'
+        run: bash tests/suites/signed-boot-lab/images.sh --lifecycle
+      - name: The development kernel and U-Boot boot under QEMU
+        if: steps.boot.outputs.boot == 'true'
+        env:
+          BOARD: ${{ inputs.board }}
+        run: bash "boards/${BOARD}/tests/boot/run.sh" "_out/boards/${BOARD}/kernel/dev" "_out/boards/${BOARD}/uboot/u-boot.bin" "_out/${BOARD}/boot-test"

@@ -58,6 +58,22 @@ on:
         type: boolean
         required: false
         default: true
+      engine-ref:
+        description: the commit or tag of this repository (the engine) to run when a board repository calls; empty runs the commit the caller runs
+        type: string
+        default: ""
+      board-repo:
+        description: the board's own repository, <owner>/<name>, put in place of boards/<board> (bin/board-tree.sh); empty builds the in-tree boards
+        type: string
+        default: ""
+      board-path:
+        description: the board's directory in board-repo
+        type: string
+        default: "."
+      board-ref:
+        description: the commit or tag of board-repo
+        type: string
+        default: ""
     secrets:
       MICA_RELEASE_VERITY_KEY:
         required: true
@@ -85,7 +101,24 @@ jobs:
   product:
     runs-on: ${{ inputs.runner }}
     steps:
+      - name: The caller's inputs
+        if: inputs.board-repo != ''
+        env:
+          ENGINE_REF: ${{ inputs.engine-ref }}
+          BOARD_REF: ${{ inputs.board-ref }}
+        run: |
+          [ -n "${ENGINE_REF}" ] || { echo "error: a board repository names the engine-ref it runs" >&2; exit 1; }
+          [ -n "${BOARD_REF}" ] || { echo "error: a board repository names the board-ref it builds" >&2; exit 1; }
       - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.board-repo != '' && 'micaoss/mica-build' || github.repository }}
+          ref: ${{ inputs.board-repo != '' && inputs.engine-ref || '' }}
+      - uses: ./.github/actions/board-source
+        if: inputs.board-repo != ''
+        with:
+          board-repo: ${{ inputs.board-repo }}
+          board-path: ${{ inputs.board-path }}
+          ref: ${{ inputs.board-ref }}
       # The pack stage exports the factory root as an OCI archive, which the
       # docker driver can do only over the containerd image store; the hosted
       # runners ship the classic store.

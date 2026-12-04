@@ -1,8 +1,17 @@
 import { afterAll, expect, test } from 'bun:test'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { boardTree } from './board-tree.ts'
+
+// bin/board-tree.sh, run from a fixture engine's bin/ (the script's root is the directory above it).
+const SCRIPT = join(import.meta.dir, '../../bin/board-tree.sh')
+function boardTree(src: string, root: string, out?: string, inPlace = false): { tree: string, commit: string, changed: boolean } {
+  const args = ['--board-dir', src, ...(out === undefined ? [] : ['--out', out]), ...(inPlace ? ['--in-place'] : [])]
+  const r = Bun.spawnSync(['bash', join(root, 'bin/board-tree.sh'), ...args], { stdout: 'pipe', stderr: 'pipe' })
+  if (r.exitCode !== 0) throw new Error(r.stderr.toString())
+  const tree = r.stdout.toString().trim()
+  return { tree, commit: git(tree, 'rev-parse', 'HEAD'), changed: r.stderr.toString().includes('HEAD and that board') }
+}
 
 const dir = mkdtempSync(join(tmpdir(), 'board-tree.'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -30,6 +39,8 @@ function board(at: string, flash = 'flash 1\n'): void {
 const engine = join(dir, 'engine')
 write(join(engine, 'boards/boards.tsv'), '# mica-boards boards v1\nqa\tarmhf\tuboot-fit\n')
 write(join(engine, 'Makefile'), 'all:\n')
+mkdirSync(join(engine, 'bin'))
+copyFileSync(SCRIPT, join(engine, 'bin/board-tree.sh'))
 board(join(engine, 'boards/qa'))
 git(dir, 'init', '-q', 'engine')
 git(engine, 'add', '-A')
@@ -49,7 +60,7 @@ function boardRepo(name: string, flash?: string, sub = ''): string {
 
 test('the same board from another directory gives the engine\'s HEAD: same paths, modes and links, nothing else', () => {
   const t = boardTree(boardRepo('same'), engine, join(engine, '_out/t1'))
-  expect(t.board).toBe('qa')
+  expect(t.tree).toBe(join(engine, '_out/t1'))
   expect(t.changed).toBe(false)
   expect(t.commit).toBe(head)
   expect(git(t.tree, 'status', '--porcelain')).toBe('')
@@ -87,4 +98,24 @@ test('refused: a dirty board, a board not in boards.tsv, a directory outside git
   expect(() => boardTree(plain, engine)).toThrow('is not in a git checkout')
   mkdirSync(join(engine, '_out/busy'), { recursive: true })
   expect(() => boardTree(boardRepo('busy'), engine, join(engine, '_out/busy'))).toThrow('is no worktree of')
+})
+
+test('in place: a clean checkout becomes the tree itself, its own board and a dirty checkout refused', () => {
+  const work = join(dir, 'work')
+  git(dir, 'clone', '-q', engine, 'work')
+  const src = boardRepo('inplace', 'flash 3\n')
+  const t = boardTree(src, work, undefined, true)
+  expect(t.tree).toBe(work)
+  expect(t.changed).toBe(true)
+  expect(git(work, 'rev-parse', 'HEAD^')).toBe(head)
+  expect(git(work, 'status', '--porcelain')).toBe('')
+  expect(readFileSync(join(work, 'boards/qa/flash.tsv'), 'utf8')).toBe('flash 3\n')
+  expect(existsSync(join(work, 'node_modules'))).toBe(false)
+  // The same board in a second clone: the same commit.
+  git(dir, 'clone', '-q', engine, 'work2')
+  expect(boardTree(src, join(dir, 'work2'), undefined, true).commit).toBe(t.commit)
+  expect(() => boardTree(join(work, 'boards/qa'), work, undefined, true)).toThrow('this checkout\'s own boards/qa')
+  writeFileSync(join(work, 'Makefile'), 'changed:\n')
+  expect(() => boardTree(src, work, undefined, true)).toThrow('is not clean')
+  expect(() => boardTree(src, work, join(dir, 'x'), true)).toThrow('--in-place and --out name two trees')
 })

@@ -1,0 +1,31 @@
+name: board-source
+# A board from its own repository, put in place in this job's checkout of the engine (bin/board-tree.sh
+# --in-place): boards/<board>/ becomes exactly the files the board repository tracks under board-path, committed
+# over the engine's HEAD with a fixed identity, so every later step runs as it does on an in-tree board and every
+# path that identifies the board's bytes is the one boards/ gives. Used by the reusable workflows when their
+# caller names a board-repo; with none they never run it.
+description: Put a board from its own repository in place in the engine checkout
+inputs:
+  board-repo:
+    description: the board's repository, <owner>/<name>
+    required: true
+  board-path:
+    description: the board's directory in that repository
+    required: false
+    default: "."
+  ref:
+    description: the commit or tag of the board repository
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v7
+      with:
+        repository: ${{ inputs.board-repo }}
+        ref: ${{ inputs.ref }}
+        path: _out/board-source
+    - name: The board in place
+      shell: bash
+      env:
+        BOARD_PATH: ${{ inputs.board-path }}
+      run: bash bin/board-tree.sh --board-dir "_out/board-source/${BOARD_PATH}" --in-place

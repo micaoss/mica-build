@@ -208,6 +208,21 @@ jobs:
       ref: ${{ github.sha }}
       touched: ${{ needs.scope.outputs.boards }}
 
+  # qemu-armhf's own suites (board-suites.yml): its development kernel and U-Boot booted under QEMU from this
+  # run's bundle. Through the board-repo route, with this repository standing in as the board repository
+  # (board-path boards/qemu-armhf, the same files): the route a board repository's CI takes, checked here
+  # until one exists.
+  board-suites:
+    needs: boards-build
+    uses: ./.github/workflows/board-suites.yml
+    with:
+      board: qemu-armhf
+      ref: ${{ github.sha }}
+      built: ${{ needs.boards-build.outputs.built }}
+      engine-ref: ${{ github.sha }}
+      board-repo: ${{ github.repository }}
+      board-path: boards/qemu-armhf
+
   # The TypeScript suites, the pool and boot tooling suites and the offline
   # runtime suites, in the pinned images on the x64 runner.
   suites:
