@@ -1,0 +1,56 @@
+# An engine release, cut by hand from main: engine.<YYYYMMDD-HHMM> at the commit of main the run started on, the
+# source tag a board repository runs the engine at (bin/engine-release.sh; docs/plan/20261204-0300-qemu-armhf-pilot.md,
+# step 1d).
+#
+#   gh workflow run release-engine.yml
+#
+# Only a commit whose CI on main passed is released, and only once its toolchain image is published (CI on main
+# publishes it). The release carries engine.env (the commit and the toolchain index digest) and SHA256SUMS; it is
+# created as a draft with both files, published, never marked latest, and read back with
+# `bin/engine-release.sh check`. No product is built and nothing is signed: the engine is source.
+name: release-engine
+on:
+  workflow_dispatch:
+concurrency:
+  group: release-engine
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: This commit's CI on main passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          conclusion="$(gh run list -R "${GITHUB_REPOSITORY}" -w ci.yml -e push -c "${GITHUB_SHA}" --json status,conclusion \
+              --jq '[.[] | select(.status == "completed")][0].conclusion // ""')"
+          [ "${conclusion}" = success ] ||
+              { echo "error: ci.yml on main at ${GITHUB_SHA} did not pass (${conclusion:-no completed run}); an engine release is a green commit" >&2; exit 1; }
+      - name: The release tag and its files
+        run: |
+          set -euo pipefail
+          tag="engine.$(date -u +%Y%m%d-%H%M)"
+          echo "release: ${tag} at ${GITHUB_SHA}"
+          bash bin/engine-release.sh files "${tag}" _out/engine-release
+          echo "TAG=${tag}" >>"${GITHUB_ENV}"
+      - name: The release, created at this commit as a draft with its files, then published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf 'The engine at %s, run in %s.\n\nA board repository pins it as RELEASE=%s and calls its reusable workflows at the tag.\n' \
+              "${GITHUB_SHA}" "$(sed -n 's/^TOOLCHAIN=//p' _out/engine-release/engine.env)" "${TAG}" >_out/engine-release/notes.md
+          gh release create "${TAG}" --target "${GITHUB_SHA}" --draft --latest=false --title "${TAG}" \
+              --notes-file _out/engine-release/notes.md _out/engine-release/engine.env _out/engine-release/SHA256SUMS
+          gh release edit "${TAG}" --draft=false --latest=false
+      - name: The release resolves
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash bin/engine-release.sh check "${TAG}"
