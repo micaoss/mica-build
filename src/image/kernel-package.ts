@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { createPrivateKey } from 'node:crypto'
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { artifactFile, packSupport, type ContentSigning } from './component-build.ts'
 import { canonicalJson, componentId, type BootIdentity, type KernelComponent } from './components.ts'
@@ -167,14 +167,32 @@ export interface KernelInputs {
   dataEncryption?: DataEncryption
 }
 
-/** The kernel producer never opens a user-space rootfs. */
-export async function packKernel(inputs: KernelInputs, tb: Toolbox): Promise<KernelComponent> {
-  const { board, profile, kernelDirectory, runkit, publicKeys, systemPartUuid, dataPartUuid, output, contentSigning, bootSigning } = inputs
+interface PreparedKernel {
+  board: string
+  storageLayout?: string
+  release: string
+  /** What the buildId covers besides the support image, the packager and the boot certificate, which signing adds. */
+  buildInputs: Record<string, unknown>
+  /** boot.json without its identity, which signing derives (kernelBuildId, supportId). */
+  policy: Record<string, unknown>
+  executables: ReturnType<typeof kernelExecutables>
+  features?: string[]
+  signsModules: boolean
+}
+
+/**
+ * The kernel, prepared: every check of its board, its configuration and its command line, and every input of its
+ * support image and its boot object, unsigned. modules.tar (and the board's radio firmware with the regulatory
+ * database), config (and trusted-keys.pem for a kernel that checks module signatures), and input/, the boot
+ * object's inputs without boot.json. Nothing is signed and no key is read. The kernel producer never opens a
+ * user-space rootfs.
+ */
+export function prepareKernel(inputs: Omit<KernelInputs, 'contentSigning' | 'bootSigning' | 'moduleSigning'>) {
+  const { board, profile, kernelDirectory, runkit, publicKeys, systemPartUuid, dataPartUuid, output } = inputs
   const facts = loadBoardFacts(board, inputs.storageLayout)
-  const { arch, efiArch, kernelImage: kernelName } = facts
+  const { arch, kernelImage: kernelName } = facts
   const backend = BACKENDS[facts.backend]
   const executables = kernelExecutables(runkit, arch)
-  const bootFile = backend.bootFile
   if (existsSync(output)) throw new Error(`Kernel output exists: ${output}`)
   if (publicKeys.length < 1 || publicKeys.length > 8 || publicKeys.some(key => Buffer.from(key, 'base64').length !== 32 || Buffer.from(key, 'base64').toString('base64') !== key)) throw new Error('Invalid metadata trust set')
   if (facts.storage === 'ubi') {
@@ -196,23 +214,31 @@ export async function packKernel(inputs: KernelInputs, tb: Toolbox): Promise<Ker
     (declared.values.get('KERNEL_FEATURES') ?? '').split(/\s+/).filter(Boolean))
   if (floorRefusal !== undefined) throw new Error(`Kernel floor differs from the board: ${floorRefusal}`)
   backend.verifyKernel(facts, kernelDirectory, config, cmdline, profile)
-  const moduleSigning = signsModules(config) ? inputs.moduleSigning : undefined
-  if (signsModules(config)) {
-    if (moduleSigning === undefined) throw new Error('Kernel checks module signatures (CONFIG_MODULE_SIG); the module signing key is required')
-    const untrusted = untrustedSigner(readFileSync(moduleSigning.certificate, 'utf8'), readFileSync(join(kernelDirectory, 'trusted-keys.pem'), 'utf8'))
-    if (untrusted !== undefined) throw new Error(`Kernel refuses its modules: ${untrusted}`)
+  const product = inputs.ownerConfirmation ? { product: { ownerEnrolment: { requirePhysicalConfirmation: true } } } : {}
+  if (inputs.dataEncryption !== undefined) {
+    const problem = policyProblem(inputs.dataEncryption)
+    if (problem !== undefined) throw new Error(`Kernel policy refused: ${problem}`)
+    if (!coreCarriesDataEncryption()) throw new Error('Kernel policy refused: dataEncryption needs a mica-core pin that reads it (W1); the pinned core\'s contract fixture has no dataEncryption cases')
   }
+  const encryption = inputs.dataEncryption === undefined ? {} : { dataEncryption: inputs.dataEncryption }
+  if (inputs.watchdog !== undefined) {
+    const problem = watchdogProblem(inputs.watchdog)
+    if (problem !== undefined) throw new Error(`Kernel policy refused: ${problem}`)
+  }
+  const policy = inputs.watchdog === undefined ? facts.policy : { ...facts.policy, watchdog: inputs.watchdog }
   mkdirSync(dirname(output), { recursive: true })
   const work = `${output}.building`
   mkdirSync(work)
   try {
+    copyFileSync(join(kernelDirectory, 'modules.tar'), join(work, 'modules.tar'))
+    copyFileSync(join(kernelDirectory, 'config'), join(work, 'config'))
+    if (signsModules(config)) copyFileSync(join(kernelDirectory, 'trusted-keys.pem'), join(work, 'trusted-keys.pem'))
     // The board's radio firmware and the signed regulatory database: a board without a wireless radio has neither.
     const radio = (declared.values.get('BOARD_FEATURES') ?? '').split(/\s+/).includes('wifi')
-    const firmware = backend.supportFirmware && radio ? join(work, 'firmware') : undefined
-    if (firmware) {
+    if (backend.supportFirmware && radio) {
+      const firmware = join(work, 'firmware')
       mkdirSync(firmware)
-      const boardEnv = parseBoardEnv(readFileSync(join(REPO_ROOT, '_out', 'boards', board, 'board.env'), 'utf8'), 'board.env')
-      const files = boardEnv.values.get('BOARD_FIRMWARE_FILES')!.split(' ')
+      const files = declared.values.get('BOARD_FIRMWARE_FILES')!.split(' ')
       for (const file of files) {
         if (!/^\/usr\/lib\/firmware\/[a-zA-Z0-9_.-]+$/.test(file)) throw new Error('Invalid board firmware path')
         const name = file.slice('/usr/lib/firmware/'.length)
@@ -226,33 +252,8 @@ export async function packKernel(inputs: KernelInputs, tb: Toolbox): Promise<Ker
         ['sh', '/tools/regdb.sh', '/regdb-certs.pem', '/output'], fitToolsPlatform())
       copyFileSync(join(REPO_ROOT, '_out', 'boards', board, 'component-copyright'), join(firmware, 'mica-component-copyright'))
     }
-    const support = await packSupport(join(kernelDirectory, 'modules.tar'), release, firmware, join(work, 'support'), contentSigning, tb, moduleSigning)
-    if (firmware) rmSync(firmware, { recursive: true })
     const input = join(work, 'input')
-    const boot = join(work, 'boot')
     mkdirSync(input)
-    mkdirSync(boot)
-    const product = inputs.ownerConfirmation ? { product: { ownerEnrolment: { requirePhysicalConfirmation: true } } } : {}
-    if (inputs.dataEncryption !== undefined) {
-      const problem = policyProblem(inputs.dataEncryption)
-      if (problem !== undefined) throw new Error(`Kernel policy refused: ${problem}`)
-      if (!coreCarriesDataEncryption()) throw new Error('Kernel policy refused: dataEncryption needs a mica-core pin that reads it (W1); the pinned core\'s contract fixture has no dataEncryption cases')
-    }
-    const encryption = inputs.dataEncryption === undefined ? {} : { dataEncryption: inputs.dataEncryption }
-    if (inputs.watchdog !== undefined) {
-      const problem = watchdogProblem(inputs.watchdog)
-      if (problem !== undefined) throw new Error(`Kernel policy refused: ${problem}`)
-    }
-    const policy = inputs.watchdog === undefined ? facts.policy : { ...facts.policy, watchdog: inputs.watchdog }
-    const buildId = componentId({
-      board, arch, kernel: artifactFile(join(kernelDirectory, kernelName)), config: artifactFile(join(kernelDirectory, 'config')),
-      ...backend.buildInputs(facts, kernelDirectory),
-      ...executables, publicKeys, ...partitions, ...product, ...encryption, policy, supportId: componentId(support), cmdline,
-      packager: packagerInputs(backend.packager(facts)),
-      bootCertificate: artifactFile(bootSigning.certificate),
-    })
-    const identity: BootIdentity = { board, arch, kernelBuildId: buildId, kernelRelease: release, supportId: componentId(support) }
-    writeFileSync(join(input, 'boot.json'), canonicalJson({ identity, board: policy, publicKeys, ...partitions, ...product, ...encryption }))
     writeFileSync(join(input, 'cmdline'), cmdline)
     writeFileSync(join(input, 'os-release'), 'ID=mica\nPRETTY_NAME="Mica OS"\n')
     copyFileSync(join(kernelDirectory, kernelName), join(input, 'kernel'))
@@ -260,18 +261,65 @@ export async function packKernel(inputs: KernelInputs, tb: Toolbox): Promise<Ker
     copyFileSync(join(kernelDirectory, 'kernel.release'), join(input, 'kernel.release'))
     copyFileSync(runkit, join(input, 'mica-runkit'))
     if (canonicalJson(kernelExecutables(join(input, 'mica-runkit'), arch)) !== canonicalJson(executables)) throw new Error('Native lifecycle inputs changed during packaging')
+    const features = kernelFeatures((declared.values.get('KERNEL_FEATURES') ?? '').split(/\s+/).filter(Boolean), config, arch)
+    const parameters: PreparedKernel = {
+      board, storageLayout: inputs.storageLayout, release,
+      buildInputs: { board, arch, kernel: artifactFile(join(kernelDirectory, kernelName)), config: artifactFile(join(kernelDirectory, 'config')),
+        ...backend.buildInputs(facts, kernelDirectory), ...executables, publicKeys, ...partitions, ...product, ...encryption, policy, cmdline },
+      policy: { board: policy, publicKeys, ...partitions, ...product, ...encryption },
+      executables, ...(features ? { features } : {}), signsModules: signsModules(config),
+    }
+    finishPrepared(work, output, 'kernel', { ...parameters })
+  }
+  finally { rmSync(work, { recursive: true, force: true }) }
+}
+
+/**
+ * The kernel, signed, out of a prepared kernel (prepareKernel), in the order the signatures nest: its modules with
+ * the module key (a kernel that checks module signatures), the support image's root hash with the content key, then
+ * boot.json, whose identity names the support image, inside the boot object the boot key signs (UKI by sbsign, or
+ * the FIT configuration).
+ */
+export async function signKernel(prepared: string, o: { output: string, contentSigning: ContentSigning, bootSigning: ContentSigning, moduleSigning?: ContentSigning }, tb: Toolbox): Promise<KernelComponent> {
+  const { output, contentSigning, bootSigning } = o
+  if (existsSync(output)) throw new Error(`Kernel output exists: ${output}`)
+  const p = readPrepared<PreparedKernel>(prepared, 'kernel')
+  const facts = loadBoardFacts(p.board, p.storageLayout)
+  const { arch, efiArch } = facts
+  const backend = BACKENDS[facts.backend]
+  const bootFile = backend.bootFile
+  if (p.buildInputs.board !== p.board || p.buildInputs.arch !== arch) throw new Error(`${prepared}: a kernel prepared for another board`)
+  const moduleSigning = p.signsModules ? o.moduleSigning : undefined
+  if (p.signsModules) {
+    if (moduleSigning === undefined) throw new Error('Kernel checks module signatures (CONFIG_MODULE_SIG); the module signing key is required')
+    const untrusted = untrustedSigner(readFileSync(moduleSigning.certificate, 'utf8'), readFileSync(join(prepared, 'trusted-keys.pem'), 'utf8'))
+    if (untrusted !== undefined) throw new Error(`Kernel refuses its modules: ${untrusted}`)
+  }
+  mkdirSync(dirname(output), { recursive: true })
+  const work = `${output}.building`
+  mkdirSync(work)
+  try {
+    const firmware = existsSync(join(prepared, 'firmware')) ? join(prepared, 'firmware') : undefined
+    const support = await packSupport(join(prepared, 'modules.tar'), p.release, firmware, join(work, 'support'), contentSigning, tb, moduleSigning)
+    const input = join(work, 'input')
+    const boot = join(work, 'boot')
+    cpSync(join(prepared, 'input'), input, { recursive: true })
+    mkdirSync(boot)
+    if (canonicalJson(kernelExecutables(join(input, 'mica-runkit'), arch)) !== canonicalJson(p.executables)) throw new Error('Native lifecycle inputs changed during packaging')
+    const buildId = componentId({ ...p.buildInputs, supportId: componentId(support), packager: packagerInputs(backend.packager(facts)), bootCertificate: artifactFile(bootSigning.certificate) })
+    const identity: BootIdentity = { board: p.board, arch, kernelBuildId: buildId, kernelRelease: p.release, supportId: componentId(support) }
+    writeFileSync(join(input, 'boot.json'), canonicalJson({ identity, ...p.policy }))
     packageBoot(backend.packMode, input, boot, bootSigning, efiArch)
     // A ubi board's loader reads k-<kernelId> whole into a buffer of FIT_UBI_LIMIT bytes.
     const ubiLimit = facts.fit?.ubi?.limit
-    if (ubiLimit !== undefined && artifactFile(join(boot, bootFile)).bytes > ubiLimit) throw new Error(`${bootFile} is larger than ${board}'s FIT_UBI_LIMIT of ${ubiLimit} bytes, all its loader reads`)
-    const features = kernelFeatures((declared.values.get('KERNEL_FEATURES') ?? '').split(/\s+/).filter(Boolean), config, arch)
-    const component: KernelComponent = { schema: 'mica/kernel/v1', id: '', board, arch,
-      buildId, release, boot: { format: backend.bootFormat, artifact: artifactFile(join(boot, bootFile)) }, support, ...(features ? { features } : {}) }
+    if (ubiLimit !== undefined && artifactFile(join(boot, bootFile)).bytes > ubiLimit) throw new Error(`${bootFile} is larger than ${p.board}'s FIT_UBI_LIMIT of ${ubiLimit} bytes, all its loader reads`)
+    const component: KernelComponent = { schema: 'mica/kernel/v1', id: '', board: p.board, arch,
+      buildId, release: p.release, boot: { format: backend.bootFormat, artifact: artifactFile(join(boot, bootFile)) }, support, ...(p.features ? { features: p.features } : {}) }
     component.id = componentId(component)
     for (const name of readdirSync(join(work, 'support'))) renameSync(join(work, 'support', name), join(work, name))
     for (const name of readdirSync(boot)) renameSync(join(boot, name), join(work, name))
     copyFileSync(join(input, 'boot.json'), join(work, 'boot.json'))
-    copyFileSync(join(kernelDirectory, 'config'), join(work, 'config'))
+    copyFileSync(join(prepared, 'config'), join(work, 'config'))
     rmSync(input, { recursive: true })
     rmSync(boot, { recursive: true })
     rmSync(join(work, 'support'), { recursive: true })
@@ -282,6 +330,16 @@ export async function packKernel(inputs: KernelInputs, tb: Toolbox): Promise<Ker
   finally {
     rmSync(work, { recursive: true, force: true })
   }
+}
+
+/** The kernel, prepared then signed (prepareKernel, signKernel). */
+export async function packKernel(inputs: KernelInputs, tb: Toolbox): Promise<KernelComponent> {
+  const prepared = `${inputs.output}.prepared`
+  try {
+    prepareKernel({ ...inputs, output: prepared })
+    return await signKernel(prepared, { output: inputs.output, contentSigning: inputs.contentSigning, bootSigning: inputs.bootSigning, ...(inputs.moduleSigning ? { moduleSigning: inputs.moduleSigning } : {}) }, tb)
+  }
+  finally { rmSync(prepared, { recursive: true, force: true }) }
 }
 
 /**

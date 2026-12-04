@@ -9,7 +9,7 @@ import { canonicalJson } from './components.ts'
 export const PREPARED = 'prepared.json'
 const SCHEMA = 'mica/prepared/v1'
 
-export type PreparedKind = 'root' | 'core-set' | 'firmware'
+export type PreparedKind = 'root' | 'core-set' | 'firmware' | 'kernel'
 interface PreparedFile { path: string, sha256: string, bytes: number }
 
 function files(directory: string): PreparedFile[] {

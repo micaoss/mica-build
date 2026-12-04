@@ -16,7 +16,7 @@ import { assembleFlashImage } from './flash-image.ts'
 import { loadFlashLayout } from './flash-layout.ts'
 import { MTD_UTILS } from './toolsets.ts'
 import { loadLayout, partitionOf } from './file-layout.ts'
-import { packKernel, prepareBootFirmware, signBootFirmware } from './kernel-package.ts'
+import { prepareBootFirmware, prepareKernel, signBootFirmware, signKernel } from './kernel-package.ts'
 import { maintainFirmware } from './firmware-maintenance.ts'
 import { factoryImageFilename } from './image-name.ts'
 import { fileSha256 } from './release-manifest.ts'
@@ -60,6 +60,9 @@ const USAGE = `Usage: bash bin/bun.sh src/cli.ts components COMMAND [OPTIONS]
               one line: product, board, generation, deployment id, kernel id, rootfs id, kernel buildId (tab-separated)
 
 Paths are relative to the repository root. Signing inputs are explicit.
+root, core-set, kernel and firmware take --prepare or --sign (neither: both, the same bytes; docs/design/bundle.md).
+  --prepare   the unsigned component into --out, with prepared.json; no key and no --generation
+  --sign      --input PREPARED: re-hashes every prepared file, then signs into --out with the keys (and --generation)
 The image records file is an array of {envelope, kernelDirectory, rootDirectory}; the core set directory is a
 core-set output, the seed set of the image. A cores directory holds one signed core component per package
 (core.json, core.img, core.roothash{,.p7s}).
@@ -97,7 +100,7 @@ async function main() {
     if (!Array.isArray(list) || !list.length) throw new Error('At least one --public-key is required')
     return list.map((item) => { if (typeof item !== 'string') throw new Error('Invalid public key'); return item })
   }
-  // root, core-set and firmware: --prepare leaves the unsigned component (src/image/prepared.ts), --sign signs a
+  // root, core-set, kernel and firmware: --prepare leaves the unsigned component (src/image/prepared.ts), --sign signs a
   // prepared one (--input); neither does both, byte for byte the same.
   if (values.prepare && values.sign) throw new Error('--prepare and --sign are two steps; give one, or neither for both')
   const step = async (prepare: (prepared: string) => unknown, signed: (prepared: string) => unknown) => {
@@ -163,19 +166,25 @@ async function main() {
     }
     case 'kernel': {
       const input = path('input')
-      // A gpt board's policy names SYSTEM and DATA by partition UUID; a ubi board's names its UBI volumes.
-      const partitions = loadBoardFacts(value('board'), storageLayout).storage === 'ubi' ? {} : { systemPartUuid: partitionOf(layout(), 'system').guid, dataPartUuid: partitionOf(layout(), 'data').guid }
-      const tb = await Toolbox.open(COMPONENT_TOOLS, { mounts: [input, dirname(output)] })
-      try {
+      const prepare = (prepared: string) => {
+        // A gpt board's policy names SYSTEM and DATA by partition UUID; a ubi board's names its UBI volumes.
+        const partitions = loadBoardFacts(value('board'), storageLayout).storage === 'ubi' ? {} : { systemPartUuid: partitionOf(layout(), 'system').guid, dataPartUuid: partitionOf(layout(), 'data').guid }
         const profile = value('profile')
         if (profile !== 'dev' && profile !== 'prod') throw new Error('--profile must be dev or prod')
-        await packKernel({ board: kernelBoard(), profile, storageLayout, kernelDirectory: input, runkit: path('runkit'), publicKeys: keys(), ...partitions,
-          output, contentSigning: signing(), bootSigning: bootSigning(), ...(values['owner-confirmation'] ? { ownerConfirmation: true } : {}),
+        prepareKernel({ board: kernelBoard(), profile, storageLayout, kernelDirectory: input, runkit: path('runkit'), publicKeys: keys(), ...partitions,
+          output: prepared, ...(values['owner-confirmation'] ? { ownerConfirmation: true } : {}),
           ...(values['watchdog'] === undefined ? {} : { watchdog: JSON.parse(String(values['watchdog'])) as Watchdog }),
-          ...(values['data-encryption'] === undefined ? {} : { dataEncryption: JSON.parse(String(values['data-encryption'])) as DataEncryption }),
-          ...(values['module-key'] === undefined ? {} : { moduleSigning: { key: path('module-key'), certificate: path('module-cert') } }) }, tb)
+          ...(values['data-encryption'] === undefined ? {} : { dataEncryption: JSON.parse(String(values['data-encryption'])) as DataEncryption }) })
       }
-      finally { await tb.close() }
+      const signed = async (prepared: string) => {
+        const tb = await Toolbox.open(COMPONENT_TOOLS, { mounts: [prepared, dirname(output)] })
+        try {
+          await signKernel(prepared, { output, contentSigning: signing(), bootSigning: bootSigning(),
+            ...(values['module-key'] === undefined ? {} : { moduleSigning: { key: path('module-key'), certificate: path('module-cert') } }) }, tb)
+        }
+        finally { await tb.close() }
+      }
+      await step(prepare, signed)
       break
     }
     case 'firmware': {
