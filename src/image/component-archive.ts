@@ -55,7 +55,7 @@ export function packExtensionArchive(dir: string, output: string) {
   writeArchive(descriptor, [[content.image, join(dir, 'ext.img')], [content.signature, join(dir, 'ext.roothash.p7s')]], output)
 }
 
-/** Each component's image and root-hash signature, out of `cores`, one directory per package as packCore leaves them. */
+/** Each component's image and root-hash signature, out of `cores`, one directory per package as signCoreSet (component-steps.ts) leaves them. */
 function coreObjects(set: CoreSet, cores: string) {
   return set.components.flatMap(c => [
     [c.content.image, join(cores, c.package, 'core.img')],
@@ -66,7 +66,7 @@ function coreObjects(set: CoreSet, cores: string) {
 /**
  * A core set's archive (MICAUPD1, mica-core:docs/mica-core.md 6.2 "Core sets"): the signed mica/set/v1 as its
  * envelope and exactly the objects the set names, each component's image and root-hash signature out of `cores`,
- * one directory per package as packCore leaves them.
+ * one directory per package as signCoreSet (component-steps.ts) leaves them.
  */
 export function packCoreArchive(envelope: string, cores: string, keys: string[], output: string) {
   writeArchive(envelope, coreObjects(authenticateCoreSet(envelope, keys), cores), output)

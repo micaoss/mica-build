@@ -1,31 +1,28 @@
-import { FIRMWARE_FORMATS } from './firmware-formats.ts'
 import { loadBoardFacts } from './board-facts.ts'
 import { parseArgs } from 'node:util'
 import { createPrivateKey } from 'node:crypto'
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, resolve, join } from 'node:path'
 import { Signer } from '../shared/update-envelope.ts'
-import { packArchive, packCoreArchive, unpackArchive } from './component-archive.ts'
-import { artifactFile, COMPONENT_TOOLS, describeRoot, packCore } from './component-build.ts'
-import { rootFacts, type Selected } from './core-components.ts'
-import { authenticateCoreSet, buildCoreSet, checkCoreSetForProduct, coreSetId, coreSetRef, parseCoreSet } from './core-set.ts'
-import { poolComponents } from '../pool/core-items.ts'
+import { packArchive, unpackArchive } from './component-archive.ts'
+import { COMPONENT_TOOLS } from './component-build.ts'
+import { prepareCoreSet, prepareRoot, signCoreSet, signRoot } from './component-steps.ts'
+import { authenticateCoreSet, checkCoreSetForProduct, coreSetId, coreSetRef, parseCoreSet } from './core-set.ts'
 import { board } from '../boards/boards.ts'
 import { plainValue, productBoard, productDir } from '../product/product.ts'
-import { canonicalJson, componentId, deploymentIdentity, parseDeployment, validateVerityImage, type VerityImage } from './components.ts'
+import { canonicalJson, componentId, deploymentIdentity, parseDeployment } from './components.ts'
 import { assembleFileImage, FILE_IMAGE_TOOLS } from './file-image.ts'
 import { assembleFlashImage } from './flash-image.ts'
 import { loadFlashLayout } from './flash-layout.ts'
 import { MTD_UTILS } from './toolsets.ts'
 import { loadLayout, partitionOf } from './file-layout.ts'
-import { packBootFirmware, packKernel } from './kernel-package.ts'
+import { packKernel, prepareBootFirmware, signBootFirmware } from './kernel-package.ts'
 import { maintainFirmware } from './firmware-maintenance.ts'
 import { factoryImageFilename } from './image-name.ts'
 import { fileSha256 } from './release-manifest.ts'
 import { REPO_ROOT } from './paths.ts'
+import { prepareThenSign } from './prepared.ts'
 import { Toolbox } from './toolbox.ts'
-import { sign } from '../boot/verity-tool.ts'
-import { ARCH_CHOICES, isArch } from '../rootfs/runtime/arch.ts'
 import type { DataEncryption } from '../product/data-encryption.ts'
 import type { Watchdog } from '../product/watchdog.ts'
 
@@ -78,6 +75,8 @@ async function main() {
   options['public-key'] = { type: 'string', multiple: true }
   options.help = { type: 'boolean' }
   options['owner-confirmation'] = { type: 'boolean' }
+  options.prepare = { type: 'boolean' }
+  options.sign = { type: 'boolean' }
   options['watchdog'] = { type: 'string' }
   options['data-encryption'] = { type: 'string' }
   const { values, positionals } = parseArgs({ args: Bun.argv.slice(2), allowPositionals: true, strict: true, options })
@@ -97,6 +96,14 @@ async function main() {
     const list = values['public-key']
     if (!Array.isArray(list) || !list.length) throw new Error('At least one --public-key is required')
     return list.map((item) => { if (typeof item !== 'string') throw new Error('Invalid public key'); return item })
+  }
+  // root, core-set and firmware: --prepare leaves the unsigned component (src/image/prepared.ts), --sign signs a
+  // prepared one (--input); neither does both, byte for byte the same.
+  if (values.prepare && values.sign) throw new Error('--prepare and --sign are two steps; give one, or neither for both')
+  const step = async (prepare: (prepared: string) => unknown, signed: (prepared: string) => unknown) => {
+    if (values.prepare) await prepare(output)
+    else if (values.sign) await signed(path('input'))
+    else await prepareThenSign(output, prepare, signed)
   }
   const storageLayout = values['storage-layout'] as string | undefined ?? ''
   const layout = () => loadLayout(join(REPO_ROOT, '_out', 'boards', value('board')), storageLayout)
@@ -129,84 +136,29 @@ async function main() {
       break
     }
     case 'root': {
-      const input = path('input')
-      const pairs = readFileSync(join(input, 'rootfs-verity.env'), 'utf8').trim().split('\n').map((line) => {
-        const pair = /^([A-Z_]+)=([a-z0-9]+)$/.exec(line)
-        if (!pair) throw new Error('Invalid root build parameters')
-        return [pair[1]!, pair[2]!]
-      })
-      const data = Object.fromEntries(pairs)
-      const parameters = ['VERITY_ROOT_HASH', 'VERITY_SALT', 'VERITY_HASH_ALGO', 'VERITY_DATA_BLOCK_SIZE',
-        'VERITY_HASH_BLOCK_SIZE', 'VERITY_DATA_BLOCKS', 'VERITY_HASH_START_BLOCK', 'VERITY_DATA_SECTORS', 'SQUASHFS_BYTES', 'IMAGE_BYTES']
-      if (pairs.length !== parameters.length || parameters.some(name => !Object.hasOwn(data, name))) throw new Error('Duplicate or missing root build parameters')
-      const integer = (name: string) => {
-        const number = Number(data[name])
-        if (!Number.isSafeInteger(number) || number <= 0) throw new Error(`Invalid ${name}`)
-        return number
-      }
-      if (data.VERITY_HASH_ALGO !== 'sha256' || integer('VERITY_DATA_BLOCK_SIZE') !== 4096 || integer('VERITY_HASH_BLOCK_SIZE') !== 4096) throw new Error('Unsupported root geometry')
-      const work = `${output}.building`
-      mkdirSync(work)
-      const image = join(work, 'rootfs.img')
-      copyFileSync(join(input, 'rootfs-verity.img'), image)
-      const hash = data.VERITY_ROOT_HASH!
-      if (!/^[0-9a-f]{64}$/.test(hash) || !/^[0-9a-f]{64}$/.test(data.VERITY_SALT!)) throw new Error('Invalid root hash or salt')
-      const metadata = artifactFile(image)
-      if (metadata.bytes !== integer('IMAGE_BYTES') || integer('SQUASHFS_BYTES') !== integer('VERITY_DATA_BLOCKS') * 4096
-        || integer('VERITY_HASH_START_BLOCK') !== integer('VERITY_DATA_BLOCKS')
-        || integer('VERITY_DATA_SECTORS') * 512 !== integer('SQUASHFS_BYTES')) throw new Error('Root geometry mismatch')
-      const tb = await Toolbox.open(COMPONENT_TOOLS, { mounts: [work] })
-      try {
-        await tb.must(['veritysetup', 'verify', image, image, hash, '--no-superblock', '--data-blocks', data.VERITY_DATA_BLOCKS!, '--hash-offset', data.SQUASHFS_BYTES!, '--salt', data.VERITY_SALT!])
-        const check = join(work, 'mountpoint-check')
-        await tb.must(['unsquashfs', '-no-progress', '-d', check, image, 'usr/lib/modules', 'usr/lib/firmware'])
-        for (const leaf of ['usr/lib/modules', 'usr/lib/firmware']) {
-          const mountpoint = join(check, leaf)
-          if (!existsSync(mountpoint) || !lstatSync(mountpoint).isDirectory() || readdirSync(mountpoint).length !== 0)
-            throw new Error(`Rootfs must have an empty kernel support mountpoint: ${leaf}`)
-        }
-        rmSync(check, { recursive: true })
-      }
-      finally { await tb.close() }
-      writeFileSync(join(work, 'rootfs.roothash'), hash)
-      const material = signing()
-      try { sign(join(work, 'rootfs.roothash'), material.key, material.certificate, join(work, 'rootfs.roothash.p7s')) }
-      catch (e) { throw new Error(`Content signing failed: ${(e as Error).message}`) }
-      const content: VerityImage = { image: metadata, rootHash: hash, signature: artifactFile(join(work, 'rootfs.roothash.p7s')),
-        verity: { version: 1, algorithm: 'sha256', dataBlockSize: 4096, hashBlockSize: 4096, dataBlocks: integer('VERITY_DATA_BLOCKS'), hashOffset: integer('SQUASHFS_BYTES'), salt: data.VERITY_SALT! } }
-      validateVerityImage(content)
-      writeFileSync(join(work, 'rootfs.json'), canonicalJson(describeRoot(value('arch'), content, rootFacts(readFileSync(join(input, 'build-inputs/manifest.tsv'), 'utf8')).provides)))
-      renameSync(work, output)
+      const prepare = (prepared: string) => prepareRoot(path('input'), value('arch'), prepared)
+      const signed = (prepared: string) => signRoot(prepared, output, signing())
+      await step(prepare, signed)
       break
     }
     case 'core-set': {
       // Every core component of the pool, signed, as one core set (mica/set/v1); with --product, held to that
       // product before the release key signs it; then its archive.
-      const arch = value('arch')
-      if (!isArch(arch)) throw new Error(`--arch must be one of ${ARCH_CHOICES}`)
-      const all: Selected[] = poolComponents(path('pool'), arch).map(component => ({ component, record: JSON.parse(new TextDecoder().decode(component.record.bytes)) as Selected['record'] }))
-      mkdirSync(output)
-      const tb = await Toolbox.open(COMPONENT_TOOLS, { mounts: [output] })
-      const components = []
-      try { for (const s of all) components.push(await packCore(s, join(output, 'cores', s.record.package), signing(), tb)) }
-      finally { await tb.close() }
-      // The set's version is its components' own: one mica-core release, so one version across them.
-      const versions = [...new Set(components.map(c => c.version))]
-      if (versions.length !== 1) throw new Error(`the pool's core components are at ${versions.join(', ') || 'no version'}; a core set is one mica-core release`)
-      const payload = buildCoreSet({ channel: value('channel'), arch, generation: Number(value('generation')), version: versions[0]!, components })
-      const name = values.product as string | undefined
-      if (name !== undefined) {
+      const prepare = (prepared: string) => prepareCoreSet(path('pool'), value('arch'), value('channel'), prepared)
+      const signed = async (prepared: string) => {
+        const name = values.product as string | undefined
         // Out of the tree's own definitions, not a fetched bundle.
-        const env = join(productDir(name), 'product.env')
-        const served = { name, arch: board(productBoard(name)).arch, features: plainValue(env, 'FEATURES', true).split(/\s+/).filter(f => f !== '') }
-        const rootfs = JSON.parse(readFileSync(join(path('root'), 'rootfs.json'), 'utf8'))
-        console.log(`Core set serves ${checkCoreSetForProduct(parseCoreSet(payload), served, { level: rootfs.interfaceLevel, provides: rootfs.provides })}`)
+        const served = (payload: string) => {
+          if (name === undefined) return
+          const env = join(productDir(name), 'product.env')
+          const product = { name, arch: board(productBoard(name)).arch, features: plainValue(env, 'FEATURES', true).split(/\s+/).filter(f => f !== '') }
+          const rootfs = JSON.parse(readFileSync(join(path('root'), 'rootfs.json'), 'utf8'))
+          console.log(`Core set serves ${checkCoreSetForProduct(parseCoreSet(payload), product, { level: rootfs.interfaceLevel, provides: rootfs.provides })}`)
+        }
+        const payload = await signCoreSet(prepared, output, { generation: Number(value('generation')), signing: signing(), metadataKey: path('metadata-key'), served })
+        console.log(`Core set ${coreSetId(payload)}`)
       }
-      const signer = new Signer(createPrivateKey(readFileSync(path('metadata-key'))), false)
-      const envelope = JSON.stringify(signer.sign(JSON.parse(payload)))
-      writeFileSync(join(output, 'core-set.json'), envelope, { flag: 'wx' })
-      packCoreArchive(envelope, join(output, 'cores'), [signer.publicKey], join(output, `core.${arch}.micaupd`))
-      console.log(`Core set ${coreSetId(payload)}`)
+      await step(prepare, signed)
       break
     }
     case 'kernel': {
@@ -227,9 +179,10 @@ async function main() {
       break
     }
     case 'firmware': {
-      const board = kernelBoard()
-      const metadata = { output, metadataKey: path('metadata-key'), generation: Number(value('generation')), version: value('version') }
-      packBootFirmware(FIRMWARE_FORMATS[loadBoardFacts(board, storageLayout).firmware.format].builtHere ? { ...metadata, board, storageLayout, bootSigning: bootSigning() } : { ...metadata, board, storageLayout, input: path('input') })
+      const prepare = (prepared: string) => prepareBootFirmware({ output: prepared, board: kernelBoard(), storageLayout, version: value('version'), ...(values.input === undefined ? {} : { input: path('input') }) })
+      const signed = (prepared: string) => signBootFirmware(prepared, { output, metadataKey: path('metadata-key'), generation: Number(value('generation')),
+        ...(values['boot-key'] === undefined ? {} : { bootSigning: bootSigning() }) })
+      await step(prepare, signed)
       break
     }
     case 'deployment': {

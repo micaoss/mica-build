@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { canonicalJson, componentId, validateCoreComponent, type Artifact, type CoreComponent, type RootComponent, type VerityImage } from './components.ts'
-import { ROOT_INTERFACE_LEVEL, type Selected } from './core-components.ts'
+import { canonicalJson, componentId, type Artifact, type CoreComponent, type RootComponent, type VerityImage } from './components.ts'
+import { ROOT_INTERFACE_LEVEL } from './core-components.ts'
 import type { Toolbox } from './toolbox.ts'
 import { type Toolset } from './toolbox.ts'
 import { sign } from '../boot/verity-tool.ts'
@@ -118,39 +118,4 @@ export function describeRoot(arch: string, content: VerityImage, provides?: Reco
 /** The signed core components of a cores directory, one per package directory, in package order. */
 export function coreRecords(directory: string): CoreComponent[] {
   return readdirSync(directory).sort().map(name => JSON.parse(readFileSync(join(directory, name, 'core.json'), 'utf8')) as CoreComponent)
-}
-
-/**
- * A core component of the pool, signed for this product: its image checked against the record's verity
- * parameters, its root hash signed with the content key like the root's, and the record completed with the
- * signature and its identity. Writes core.img, core.roothash, core.roothash.p7s and core.json into `output`.
- */
-export async function packCore(selected: Selected, output: string, signing: ContentSigning, tb: Toolbox): Promise<CoreComponent> {
-  if (existsSync(output)) throw new Error(`Component output exists: ${output}`)
-  const { component, record } = selected
-  mkdirSync(dirname(output), { recursive: true })
-  const work = `${output}.building`
-  mkdirSync(work)
-  try {
-    const image = join(work, 'core.img')
-    writeFileSync(image, component.image.bytes)
-    const content = record.content
-    const g = content.verity
-    await tb.must(['veritysetup', 'verify', image, image, content.rootHash, '--no-superblock', '--format', String(g.version), '--hash', g.algorithm,
-      '--data-block-size', String(g.dataBlockSize), '--hash-block-size', String(g.hashBlockSize), '--data-blocks', String(g.dataBlocks),
-      '--hash-offset', String(g.hashOffset), '--salt', g.salt])
-    const hash = join(work, 'core.roothash')
-    writeFileSync(hash, content.rootHash)
-    try { sign(hash, signing.key, signing.certificate, `${hash}.p7s`) }
-    catch (e) { throw new Error(`Content signing failed: ${(e as Error).message}`) }
-    const core = { ...record, id: '', content: { ...content, signature: artifactFile(`${hash}.p7s`) } } as CoreComponent
-    core.id = componentId(core)
-    validateCoreComponent(JSON.parse(canonicalJson(core)), record.arch)
-    writeFileSync(join(work, 'core.json'), canonicalJson(core))
-    renameSync(work, output)
-    return core
-  }
-  finally {
-    rmSync(work, { recursive: true, force: true })
-  }
 }

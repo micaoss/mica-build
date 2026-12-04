@@ -18,6 +18,7 @@ import { ARCH, type Arch } from '../rootfs/runtime/arch.ts'
 import { coreCarriesDataEncryption, type DataEncryption, policyProblem } from '../product/data-encryption.ts'
 import { type Watchdog, watchdogProblem } from '../product/watchdog.ts'
 import { hostPath } from '../shared/host-path.ts'
+import { finishPrepared, readPrepared, signingWork } from './prepared.ts'
 
 export type { Profile }
 
@@ -302,36 +303,72 @@ export type FirmwareInputs = {
   storageLayout?: string
 } & ({ bootSigning: ContentSigning } | { input: string })
 
-/** Firmware maintenance has its own signed artifact, independent of deployments. */
-export function packBootFirmware(inputs: FirmwareInputs): Firmware {
-  const { output, board } = inputs
-  if (existsSync(output)) throw new Error(`Firmware output exists: ${output}`)
-  mkdirSync(dirname(output), { recursive: true })
-  const work = `${output}.building`
+interface PreparedFirmware { board: string, storageLayout?: string, version: string }
+
+/**
+ * The firmware, prepared: a FIT board's loader (`input`), checked by its format; a UEFI board's is built and signed
+ * at signing (systemd-boot out of the boot tools image), so its prepared firmware holds no file. Nothing is signed.
+ */
+export function prepareBootFirmware(o: { output: string, board: string, storageLayout?: string, version: string, input?: string }) {
+  if (existsSync(o.output)) throw new Error(`Firmware output exists: ${o.output}`)
+  mkdirSync(dirname(o.output), { recursive: true })
+  const work = `${o.output}.building`
   mkdirSync(work)
   try {
-    const facts = loadBoardFacts(board, inputs.storageLayout)
+    const fw = loadBoardFacts(o.board, o.storageLayout).firmware
+    const format = FIRMWARE_FORMATS[fw.format]
+    if (format.builtHere) {
+      if (o.input !== undefined) throw new Error(`Board ${o.board} boots ${fw.format}: the firmware is built and signed here (--boot-key, --boot-cert), not taken from --input`)
+    }
+    else {
+      if (o.input === undefined) throw new Error(`Board ${o.board} boots a ${fw.format}: the firmware is the board's loader, taken from --input`)
+      const refusal = format.checkLoader(fw, readFileSync(o.input))
+      if (refusal !== undefined) throw new Error(refusal)
+      copyFileSync(o.input, join(work, format.loaderFile(fw)))
+    }
+    const parameters: PreparedFirmware = { board: o.board, storageLayout: o.storageLayout, version: o.version }
+    finishPrepared(work, o.output, 'firmware', { ...parameters })
+  }
+  finally { rmSync(work, { recursive: true, force: true }) }
+}
+
+/** The firmware, signed: a prepared firmware (prepareBootFirmware), a UEFI board's loader built and signed with the
+ * boot key, and its record of generation `generation` signed with the metadata key (firmware.json). */
+export function signBootFirmware(prepared: string, o: { output: string, metadataKey: string, generation: number, bootSigning?: ContentSigning }): Firmware {
+  if (existsSync(o.output)) throw new Error(`Firmware output exists: ${o.output}`)
+  const p = readPrepared<PreparedFirmware>(prepared, 'firmware')
+  const work = signingWork(prepared, o.output)
+  try {
+    const facts = loadBoardFacts(p.board, p.storageLayout)
     const fw = facts.firmware
     const format = FIRMWARE_FORMATS[fw.format]
     const filename = format.loaderFile(fw)
     if (format.builtHere) {
-      if (!('bootSigning' in inputs)) throw new Error(`Board ${board} boots ${fw.format}: the firmware is built and signed here (--boot-key, --boot-cert), not taken from --input`)
-      packageBoot('firmware', work, work, inputs.bootSigning, facts.efiArch)
+      if (o.bootSigning === undefined) throw new Error(`Board ${p.board} boots ${fw.format}: the firmware is built and signed here (--boot-key, --boot-cert), not taken from --input`)
+      packageBoot('firmware', work, work, o.bootSigning, facts.efiArch)
     }
     else {
-      if (!('input' in inputs)) throw new Error(`Board ${board} boots a ${fw.format}: the firmware is the board's loader, taken from --input`)
-      const refusal = format.checkLoader(fw, readFileSync(inputs.input))
+      const refusal = format.checkLoader(fw, readFileSync(join(work, filename)))
       if (refusal !== undefined) throw new Error(refusal)
-      copyFileSync(inputs.input, join(work, filename))
     }
-    const value = { schema: 'mica/firmware/v1', id: '', board, arch: facts.arch,
-      generation: inputs.generation, version: inputs.version, artifact: artifactFile(join(work, filename)), target: firmwareTarget(facts) }
+    const value = { schema: 'mica/firmware/v1', id: '', board: p.board, arch: facts.arch,
+      generation: o.generation, version: p.version, artifact: artifactFile(join(work, filename)), target: firmwareTarget(facts) }
     value.id = componentId(value)
     const component = parseFirmware(canonicalJson(value), facts)
-    const signer = new Signer(createPrivateKey(readFileSync(inputs.metadataKey)), false)
+    const signer = new Signer(createPrivateKey(readFileSync(o.metadataKey)), false)
     writeFileSync(join(work, 'firmware.json'), JSON.stringify(signer.sign(JSON.parse(canonicalJson(component)))))
-    renameSync(work, output)
+    renameSync(work, o.output)
     return component
   }
   finally { rmSync(work, { recursive: true, force: true }) }
+}
+
+/** Firmware maintenance has its own signed artifact, independent of deployments: prepared, then signed. */
+export function packBootFirmware(inputs: FirmwareInputs): Firmware {
+  const prepared = `${inputs.output}.prepared`
+  try {
+    prepareBootFirmware({ output: prepared, board: inputs.board, storageLayout: inputs.storageLayout, version: inputs.version, ...('input' in inputs ? { input: inputs.input } : {}) })
+    return signBootFirmware(prepared, { output: inputs.output, metadataKey: inputs.metadataKey, generation: inputs.generation, ...('bootSigning' in inputs ? { bootSigning: inputs.bootSigning } : {}) })
+  }
+  finally { rmSync(prepared, { recursive: true, force: true }) }
 }
