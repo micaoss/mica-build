@@ -70,7 +70,7 @@ test('the UKI packager compares the signed .cmdline with the one handed in and c
 })
 
 test('the product build hands its PROFILE to the kernel component', () => {
-  expect(readFileSync(join(REPO_ROOT, 'src/product/build.ts'), 'utf8')).toContain('cli([\'components\', \'kernel\', \'--board\', p.board, \'--profile\', p.profile')
+  expect(readFileSync(join(REPO_ROOT, 'src/product/build.ts'), 'utf8')).toContain('cli([\'components\', \'kernel\', \'--prepare\', \'--board\', p.board, \'--profile\', p.profile')
 })
 
 test('the packaging tools images run on the platform src/boot/build-tools.ts builds every one of them for', () => {

@@ -51,12 +51,13 @@ import { loadBoardFacts } from '../image/board-facts.ts'
 import { FIRMWARE_FORMATS } from '../image/firmware-formats.ts'
 import { unpackArchive } from '../image/component-archive.ts'
 import { channelModuleSigning } from '../image/module-signing.ts'
-import { canonicalJson, type RootComponent, type RootFacts } from '../image/components.ts'
+import { packagerInputs } from '../image/kernel-package.ts'
+import { canonicalJson, type RootFacts } from '../image/components.ts'
 import { ROOT_INTERFACE_LEVEL } from '../image/core-components.ts'
 import { authenticateCoreSet, checkCoreSetForProduct, coreSetId, type ServedProduct } from '../image/core-set.ts'
 import { createHash } from 'node:crypto'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { fetch as boardFetch, kernelDir } from '../boards/board-pool.ts'
 import { build as buildTools, debianSources } from '../boot/build-tools.ts'
 import { checkout } from '../locks/source.ts'
@@ -73,13 +74,14 @@ import { dockerBin } from '../shared/docker.ts'
 import type { Arch } from '../rootfs/runtime/arch.ts'
 import { imageContexts } from '../locks/local-images.ts'
 import { hostPath } from '../shared/host-path.ts'
+import { checkBundle, checkPackager, gradeOf, SOURCE_DATE_EPOCH, treeDigests, trustOf, writeBundleRecord } from './bundle.ts'
 
 export class ProductBuildError extends Error {
   constructor(message: string, readonly code = 1) { super(message) }
 }
 
 const CLI = join(REPO_ROOT, 'src/cli.ts')
-const USAGE = 'usage: bun src/cli.ts product-build <name> [--generation <g> | --verify | --version <v> [--generation <g>] | --release <YYYYMMDD-HHMM> [--generation <g>]]'
+const USAGE = 'usage: bun src/cli.ts product-build <name> [--generation <g> | --verify | --version <v> [--generation <g>] | --release <YYYYMMDD-HHMM> [--generation <g>]] [--bundle <dir> | --assemble <dir>]'
 const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
 const words = (s: string) => s.split(/[ \t\n]+/).filter(w => w !== '')
 
@@ -126,10 +128,28 @@ function cli(args: string[], env: Record<string, string> = {}, stdout: 'inherit'
   return stdout === 'pipe' ? (r.stdout?.toString() ?? '') : ''
 }
 
-export type Options = { name: string, mode: 'build' | 'verify', release: string, stamp: string, generation: number }
+export type Options = { name: string, mode: 'build' | 'verify', release: string, stamp: string, generation: number,
+  /** One half of the build (docs/design/bundle.md): --bundle writes the bundle into `dir` and reads no key;
+   * --assemble signs and assembles the bundle in `dir`. Absent, the build is both, in one process. */
+  split?: { step: 'bundle' | 'assemble', dir: string } }
 
-/** The command line: the name, then the mode and its stamp and generation. */
-export function parseArgs(argv: string[]): Options {
+/** The command line: the name, then the mode and its stamp and generation, then --bundle or --assemble <dir>. */
+export function parseArgs(args: string[]): Options {
+  const at = args.length - 2
+  const step = args[at] === '--bundle' ? 'bundle' : args[at] === '--assemble' ? 'assemble' : undefined
+  const argv = step === undefined ? args : args.slice(0, at)
+  const dir = step === undefined ? '' : args[at + 1] ?? ''
+  if (step !== undefined && (dir === '' || dir.startsWith('--'))) fail(USAGE)
+  const o = parseMode(argv)
+  if (step === undefined) return o
+  if (o.mode === 'verify') fail(`error: --verify reads a built image; it takes no --${step}`)
+  // The bundle is stamped with its version and release; assembly takes them from bundle.json and adds the generation.
+  if (step === 'bundle' && argv.includes('--generation')) fail('error: --bundle takes no --generation; the generation is assembly\'s (--assemble <dir> --generation <g>)')
+  if (step === 'assemble' && o.stamp !== '') fail('error: --assemble takes its version and release out of the bundle; it takes only --generation')
+  return { ...o, split: { step, dir } }
+}
+
+function parseMode(argv: string[]): Options {
   const name = argv[0] ?? ''
   if (name === '') fail(USAGE)
   const mode = argv[1] ?? 'build'
@@ -292,8 +312,11 @@ export async function build(o: Options): Promise<void> {
   const layoutArgs = p.storageLayout ? ['--storage-layout', p.storageLayout] : []
   const backend = BACKENDS[facts.backend], firmwareFormat = FIRMWARE_FORMATS[facts.firmware.format]
 
-  // The signing inputs: public certificates enter the build, private keys sign.
-  for (const f of ['verity/signer.key.pem', 'verity/signer.cert.pem', 'boot/signer.key.pem', 'boot/signer.cert.pem', 'updates/signer.key.pem', 'updates/public.key'])
+  // The signing inputs: public certificates enter the build, private keys sign. --bundle reads no private key, so
+  // it needs the public half only; assembly needs both.
+  const split = o.split
+  const publicFiles = ['verity/signer.cert.pem', 'boot/signer.cert.pem', 'updates/public.key']
+  for (const f of split?.step === 'bundle' ? publicFiles : ['verity/signer.key.pem', 'verity/signer.cert.pem', 'boot/signer.key.pem', 'boot/signer.cert.pem', 'updates/signer.key.pem', 'updates/public.key'])
     if (!existsSync(join(signing, f))) fail(`error: ${join(signing, f)} does not exist; the signing workspace is incomplete (development inputs: make os-devkeys)`)
   const publicKey = readFileSync(join(signing, 'updates/public.key'), 'utf8').replace(/\n/g, '')
 
@@ -311,124 +334,183 @@ export async function build(o: Options): Promise<void> {
     return
   }
 
+  // A kernel that enforces module signatures has its modules signed with the mica driver key of the build's channel.
+  const modules = channelModuleSigning(kernelDirectory, { ...process.env, MICA_SIGNING_OUTPUT: signing })
+  const bundleDir = split === undefined ? join(out, 'bundle') : resolve(split.dir)
+  // The fetched board's files assembly reads besides the bundle: they are named in bundle.json and held to it.
+  const boardFiles = () => Object.fromEntries(['board.env', 'images.tsv', 'layout.tsv', 'flash.tsv', ...(p.storageLayout ? [`layout-${p.storageLayout}.tsv`] : [])]
+    .filter(f => existsSync(join(p.boardDir, f))).map(f => [relative(REPO_ROOT, join(p.boardDir, f)), sha256(join(p.boardDir, f))]))
+  const trust = () => trustOf(signing, modules?.certificate)
+
   // THE VERSION THIS BUILD IS STAMPED WITH, computed BEFORE the receipt because the receipt records it and
-  // BEFORE the compose because /etc/issue and /usr/lib/os-release are written there.
-  const version = o.stamp === '' ? treeVersion(REPO_ROOT) : o.stamp
+  // BEFORE the compose because /etc/issue and /usr/lib/os-release are written there. Assembly takes it, and the
+  // release, out of the bundle.
+  // A bundle refusal is the build's own error line, not an exception.
+  const refusing = <T>(check: () => T): T => {
+    try { return check() }
+    catch (e) { fail(`error: ${e instanceof Error ? e.message : String(e)}`) }
+  }
+  const checked = () => refusing(() => checkBundle(bundleDir, { product: o.name, board: p.board, grade: gradeOf(signing), trust: trust(), boardFiles: boardFiles() }))
+  const record = split?.step === 'assemble' ? checked() : undefined
+  const version = record !== undefined ? record.version : o.stamp === '' ? treeVersion(REPO_ROOT) : o.stamp
+  const release = record !== undefined ? record.release : o.release
+  if (record !== undefined && release !== '') {
+    if (git('status', '--porcelain') !== '') fail('error: a release is built from a clean checkout of its tag; this tree is dirty')
+    try { checkLocks(LOCKS, 'ci') }
+    catch (e) { fail(`${e instanceof Error ? e.message : String(e)}\nerror: locks/ holds an offline pin (bin/mica-tools local-lock) or breaks a rule; a release imports published releases only`) }
+    if (p.release === 'never') fail(`error: product ${o.name} declares RELEASE=never: it is built for a test channel only, and a release of it is refused`)
+  }
   // THE SEED CORE SET of a release image is the published one of the general channel, handed in unpacked; any
-  // other build signs the pool's components as its own set below.
-  const seedDir = process.env['MICA_SEED_CORE_SET'] ?? ''
+  // other build signs the pool's components as its own set below. Assembly takes it out of the bundle.
+  const seedDir = record !== undefined ? (existsSync(join(bundleDir, 'seed')) ? join(bundleDir, 'seed') : '') : process.env['MICA_SEED_CORE_SET'] ?? ''
   let seedId = ''
   if (seedDir !== '') {
     try { seedId = seedCoreSet(readFileSync(join(seedDir, 'core-set.json'), 'utf8'), publicKey, { name: o.name, arch: p.arch, features: words(p.features) }) }
     catch (e) { fail(`error: MICA_SEED_CORE_SET=${seedDir} is not a seed for ${o.name}: ${(e as Error).message}`) }
   }
   // THE PREVIOUS RELEASE'S ROOT, which a release reuses when the root packed here has its inputs digest (reuseRoot):
-  // the directory scoped-release previous-root writes (src/release/scoped.ts).
-  const previousDir = process.env['MICA_PREVIOUS_ROOT'] ?? ''
+  // the directory scoped-release previous-root writes (src/release/scoped.ts). Assembly's.
+  const previousDir = split?.step === 'bundle' ? '' : process.env['MICA_PREVIOUS_ROOT'] ?? ''
   const previousRoot = previousDir !== '' && existsSync(join(previousDir, 'rootfs-inputs.txt')) ? readFileSync(join(previousDir, 'rootfs-inputs.txt'), 'utf8').trim() : ''
-  const want = receipt({ name: o.name, boardDir: p.boardDir, kernelDirectory, signing, release: o.release, version, generation: o.generation, storageLayout: p.storageLayout, seedCoreSet: seedId, previousRoot })
-  if (existsSync(join(out, 'receipt.txt')) && readFileSync(join(out, 'receipt.txt'), 'utf8') === want && existsSync(join(out, 'image/SHA256SUMS'))) {
+  const want = receipt({ name: o.name, boardDir: p.boardDir, kernelDirectory, signing, release, version, generation: o.generation, storageLayout: p.storageLayout, seedCoreSet: seedId, previousRoot })
+  if (split === undefined && existsSync(join(out, 'receipt.txt')) && readFileSync(join(out, 'receipt.txt'), 'utf8') === want && existsSync(join(out, 'image/SHA256SUMS'))) {
     say(`product: ${o.name} is up to date -- every input in ${out}/receipt.txt is unchanged and the image exists; nothing to do`)
     for (const l of readFileSync(join(out, 'image/SHA256SUMS'), 'utf8').split('\n').filter(l => l !== '')) say(`${out}/image/${l.split(/\s+/)[1]}`)
     return
   }
   if (want.includes(' dirty\n')) say('note: the tree is dirty; this build is recorded as such and is not a release candidate')
 
-  // THE POOL of the board's architecture, whole: the source lineage requires every archive the locks pin for it
-  // (src/rootfs/lineage.ts), and the composer installs only what the resolver selects out of it.
-  say(`=== product ${o.name}: fetch (board ${p.board}, ${p.arch}) ===`)
-  say(await fetchPool(p.arch, [], false))
-  checkout('mica-system-base')
-  say(await poolIndex(p.arch))
-  for (const l of await boardFetch(p.board)) say(l)
-
   const clear = () => {
     for (const d of ['lifecycle', 'fit-tools', 'root', 'cores', 'core-set', 'kernel', 'firmware', 'deployments', 'image', 'records.json', 'update.micaupd', 'updates', 'updates.tsv', 'kinds', 'kinds.tsv', 'release', 'release-notes.md', 'release-packages.tsv', 'receipt.txt', 'previous', 'previous-root', 'rootfs-inputs.txt'])
       rmSync(join(out, d), { recursive: true, force: true })
     mkdirSync(join(out, 'deployments'), { recursive: true })
   }
-  say(`=== product ${o.name}: compose ===`)
-  await compose({ ...process.env, MICA_PRODUCT: o.name, MICA_VERSION: version })
-  // The composition (build/) stays; the components are made afresh.
-  clear()
-  say(`=== product ${o.name}: components at version ${version} ===`)
-  say(await lifecycle(p.arch, join(out, 'lifecycle')))
-  cli(['components', 'root', '--input', join(out, 'build'), '--arch', p.arch, '--out', join(out, 'root'),
-    '--content-key', join(signing, 'verity/signer.key.pem'), '--content-cert', join(signing, 'verity/signer.cert.pem')])
-  writeFileSync(join(out, 'rootfs-inputs.txt'), `${rootfsInputs(readFileSync(join(out, 'build/rootfs-content.sha256'), 'utf8'), readFileSync(join(out, 'build/rootfs-verity.env'), 'utf8'),
-    readFileSync(join(signing, 'verity/signer.cert.pem')), (JSON.parse(readFileSync(join(out, 'root/rootfs.json'), 'utf8')) as RootComponent).interfaceLevel)}\n`)
-  if (previousDir !== '') say(reuseRoot(out, previousDir, publicKey))
-  // THE SEED CORE SET, the device's first: the published set handed in, or the pool's core components as one set of
-  // the general channel, held to this product's features on the root just built (its level and provides).
-  if (seedId !== '') {
-    const rootfs = JSON.parse(readFileSync(join(out, 'root/rootfs.json'), 'utf8')) as RootComponent
-    try { seedCoreSet(readFileSync(join(seedDir, 'core-set.json'), 'utf8'), publicKey, { name: o.name, arch: p.arch, features: words(p.features) }, { level: rootfs.interfaceLevel, provides: rootfs.provides }) }
-    catch (e) { fail(`error: MICA_SEED_CORE_SET=${seedDir} is not a seed for ${o.name}'s root: ${(e as Error).message}`) }
-    cpSync(seedDir, join(out, 'core-set'), { recursive: true }); say(`Core set ${seedId} (the published seed, ${seedDir})`)
-  }
-  else {
-    cli(['components', 'core-set', '--pool', join(REPO_ROOT, '_out/debs', p.arch, 'pool'), '--arch', p.arch, '--channel', 'general', '--generation', '1', '--product', o.name, '--root', join(out, 'root'), '--out', join(out, 'core-set'),
-      '--content-key', join(signing, 'verity/signer.key.pem'), '--content-cert', join(signing, 'verity/signer.cert.pem'), '--metadata-key', join(signing, 'updates/signer.key.pem')])
-  }
   // THE PACKAGER, built from the pinned stages/boot tree before the kernel component runs in it: a UEFI board's
   // boot-tools image for its EFI architecture, a FIT board's fit-tools image over the board's own mkimage
   // (uboot/tools in the bundle). docker's cache makes an unchanged image free; what this refuses to inherit is a
-  // local tag built from another tree.
-  if (backend.packMode === 'fit') {
-    // The EFI boot tools that inspect the manifest still install the amd64 loader archive.
-    say(await fetchPool('amd64', ['mica-systemd-boot'], false))
-    buildTools('x64')
-    // The bundle's files are all 0644 (a board archive ships data, not executables); the packager runs these
-    // four, so they are staged executable.
-    const tools = ['mkimage', 'fit_check_sign', 'fdt_add_pubkey', 'dumpimage']
-    rmSync(join(out, 'fit-tools'), { recursive: true, force: true }); mkdirSync(join(out, 'fit-tools'), { recursive: true })
-    for (const t of tools) { copyFileSync(join(p.boardDir, 'uboot/tools', t), join(out, 'fit-tools', t)); chmodSync(join(out, 'fit-tools', t), 0o755) }
-    // The signed regulatory database, pinned in locks/upstream.lock.
-    const regdb = lockRows('source', 'upstream.lock', undefined, inputs()).find(r => r[1] === 'wireless-regdb')
-    const regdbSha = regdb?.[4] ?? '', regdbUrl = regdb?.[5] ?? ''
-    if (regdbUrl === '') fail('error: locks/upstream.lock has no source row for wireless-regdb')
-    // The tools are ELF for the host that built the board's U-Boot, so the packager runs on that platform, from
-    // the same pinned Debian base and apt rows as the boot tools (src/boot/build-tools.ts).
-    const archs = new Set(tools.map(t => toolArch(join(out, 'fit-tools', t))))
-    if (archs.size !== 1) fail('error: the board FIT tools have different ELF architectures')
-    const fitArch = [...archs][0]!
-    const base = buildArgs(['MICA_IMAGE_DEBIAN_TRIXIE=upstream:debian:trixie-slim'], inputs())
-    if (base.length !== 2) fail('error: the image resolver yielded no Debian base for the FIT tools')
-    const apt = lockRows('apt', 'mica-system-base', undefined, inputs())
-    if (apt.length === 0) fail('error: locks/mica-system-base.lock names no apt rows for the FIT tools')
-    const sources = debianSources(apt)
-    // Its pinned inputs, as the label mica.boot.inputs the kernel component's buildId names.
-    const fitInputs = createHash('sha256').update([
-      `${base[1]}\nplatform linux/${fitArch}\nsources ${createHash('sha256').update(sources).digest('hex')}\nregdb ${regdbUrl} ${regdbSha}\n`,
-      ...['Dockerfile.fit', 'fit.sh', 'regdb.sh', 'initramfs.sh', 'compression.sh', 'elf-closure.sh'].map(f => `${sha256(join(REPO_ROOT, 'stages/boot', f))}  ${f}\n`),
-      ...tools.map(t => `${sha256(join(out, 'fit-tools', t))}  ${t}\n`),
-    ].join('')).digest('hex')
-    const r = Bun.spawnSync([dockerBin(), 'build', '--platform', `linux/${fitArch}`, '--label', 'ai-agent=true', '--label', `mica.boot.inputs=${fitInputs}`, '-t', 'ai-agent/mica-fit-tools',
-      ...base, '--build-arg', `MICA_DEBIAN_SOURCES=${sources}`, '--build-arg', `REGDB_URL=${regdbUrl}`, '--build-arg', `REGDB_SHA256=${regdbSha}`,
-      '--build-context', `fit-tools=${join(out, 'fit-tools')}`, ...imageContexts(base), '-f', join(REPO_ROOT, 'stages/boot/Dockerfile.fit'), join(REPO_ROOT, 'stages/boot')], { stdout: 'inherit', stderr: 'inherit' })
-    if (r.exitCode !== 0) fail('', r.exitCode)
+  // local tag built from another tree. The bundle builds it (the kernel's regulatory database runs in it) and
+  // assembly builds it again, the same, and holds it to the bundle's record.
+  const packager = async () => {
+    if (backend.packMode === 'fit') {
+      // The EFI boot tools that inspect the manifest still install the amd64 loader archive.
+      say(await fetchPool('amd64', ['mica-systemd-boot'], false))
+      buildTools('x64')
+      // The bundle's files are all 0644 (a board archive ships data, not executables); the packager runs these
+      // four, so they are staged executable.
+      const tools = ['mkimage', 'fit_check_sign', 'fdt_add_pubkey', 'dumpimage']
+      rmSync(join(out, 'fit-tools'), { recursive: true, force: true }); mkdirSync(join(out, 'fit-tools'), { recursive: true })
+      for (const t of tools) { copyFileSync(join(p.boardDir, 'uboot/tools', t), join(out, 'fit-tools', t)); chmodSync(join(out, 'fit-tools', t), 0o755) }
+      // The signed regulatory database, pinned in locks/upstream.lock.
+      const regdb = lockRows('source', 'upstream.lock', undefined, inputs()).find(r => r[1] === 'wireless-regdb')
+      const regdbSha = regdb?.[4] ?? '', regdbUrl = regdb?.[5] ?? ''
+      if (regdbUrl === '') fail('error: locks/upstream.lock has no source row for wireless-regdb')
+      // The tools are ELF for the host that built the board's U-Boot, so the packager runs on that platform, from
+      // the same pinned Debian base and apt rows as the boot tools (src/boot/build-tools.ts).
+      const archs = new Set(tools.map(t => toolArch(join(out, 'fit-tools', t))))
+      if (archs.size !== 1) fail('error: the board FIT tools have different ELF architectures')
+      const fitArch = [...archs][0]!
+      const base = buildArgs(['MICA_IMAGE_DEBIAN_TRIXIE=upstream:debian:trixie-slim'], inputs())
+      if (base.length !== 2) fail('error: the image resolver yielded no Debian base for the FIT tools')
+      const apt = lockRows('apt', 'mica-system-base', undefined, inputs())
+      if (apt.length === 0) fail('error: locks/mica-system-base.lock names no apt rows for the FIT tools')
+      const sources = debianSources(apt)
+      // Its pinned inputs, as the label mica.boot.inputs the kernel component's buildId names.
+      const fitInputs = createHash('sha256').update([
+        `${base[1]}\nplatform linux/${fitArch}\nsources ${createHash('sha256').update(sources).digest('hex')}\nregdb ${regdbUrl} ${regdbSha}\n`,
+        ...['Dockerfile.fit', 'fit.sh', 'regdb.sh', 'initramfs.sh', 'compression.sh', 'elf-closure.sh'].map(f => `${sha256(join(REPO_ROOT, 'stages/boot', f))}  ${f}\n`),
+        ...tools.map(t => `${sha256(join(out, 'fit-tools', t))}  ${t}\n`),
+      ].join('')).digest('hex')
+      const r = Bun.spawnSync([dockerBin(), 'build', '--platform', `linux/${fitArch}`, '--label', 'ai-agent=true', '--label', `mica.boot.inputs=${fitInputs}`, '-t', 'ai-agent/mica-fit-tools',
+        ...base, '--build-arg', `MICA_DEBIAN_SOURCES=${sources}`, '--build-arg', `REGDB_URL=${regdbUrl}`, '--build-arg', `REGDB_SHA256=${regdbSha}`,
+        '--build-context', `fit-tools=${join(out, 'fit-tools')}`, ...imageContexts(base), '-f', join(REPO_ROOT, 'stages/boot/Dockerfile.fit'), join(REPO_ROOT, 'stages/boot')], { stdout: 'inherit', stderr: 'inherit' })
+      if (r.exitCode !== 0) fail('', r.exitCode)
+    }
+    else { buildTools(efiTarget(p.arch)) }
+    return packagerInputs(backend.packager(facts))
   }
-  else { buildTools(efiTarget(p.arch)) }
-  // A kernel that enforces module signatures has its modules signed with the mica driver key of the build's channel.
-  const modules = channelModuleSigning(kernelDirectory, { ...process.env, MICA_SIGNING_OUTPUT: signing })
-  const moduleArgs = modules === undefined ? [] : ['--module-key', modules.key, '--module-cert', modules.certificate]
+
+  if (split?.step !== 'assemble') {
+    // THE BUNDLE (docs/design/bundle.md): everything up to the first signature, and bundle.json. No private key is
+    // read from here to bundle.json.
+    if (existsSync(bundleDir)) {
+      if (split !== undefined) fail(`error: ${bundleDir} exists; a bundle is written once, into a directory that is not there`)
+      rmSync(bundleDir, { recursive: true })
+    }
+    // THE POOL of the board's architecture, whole: the source lineage requires every archive the locks pin for it
+    // (src/rootfs/lineage.ts), and the composer installs only what the resolver selects out of it.
+    say(`=== product ${o.name}: fetch (board ${p.board}, ${p.arch}) ===`)
+    say(await fetchPool(p.arch, [], false))
+    checkout('mica-system-base')
+    say(await poolIndex(p.arch))
+    for (const l of await boardFetch(p.board)) say(l)
+    say(`=== product ${o.name}: compose ===`)
+    await compose({ ...process.env, MICA_PRODUCT: o.name, MICA_VERSION: version })
+    // The composition (build/) stays; the components are made afresh.
+    clear()
+    mkdirSync(bundleDir, { recursive: true })
+    say(`=== product ${o.name}: bundle at version ${version} ===`)
+    say(await lifecycle(p.arch, join(bundleDir, 'lifecycle')))
+    cli(['components', 'root', '--prepare', '--input', join(out, 'build'), '--arch', p.arch, '--out', join(bundleDir, 'root')])
+    writeFileSync(join(bundleDir, 'rootfs-inputs.txt'), `${rootfsInputs(readFileSync(join(out, 'build/rootfs-content.sha256'), 'utf8'), readFileSync(join(out, 'build/rootfs-verity.env'), 'utf8'),
+      readFileSync(join(signing, 'verity/signer.cert.pem')), ROOT_INTERFACE_LEVEL)}\n`)
+    // The release's inputs out of the composition: its runtime report and the public metadata baked into the root.
+    mkdirSync(join(bundleDir, 'release-inputs'))
+    copyFileSync(join(out, 'build/rootfs-report.runtime.json'), join(bundleDir, 'release-inputs/rootfs-report.runtime.json'))
+    cpSync(join(out, 'build/compose/meta-public/usr/share/mica/meta'), join(bundleDir, 'release-inputs/meta'), { recursive: true })
+    // THE SEED CORE SET, the device's first: the published set handed in, held to this product's features on the root
+    // prepared here (its level and provides), or the pool's core components, prepared, as one set of the general channel.
+    if (seedId !== '') {
+      const prepared = (JSON.parse(readFileSync(join(bundleDir, 'root/prepared.json'), 'utf8')) as { parameters: { provides?: Record<string, string> } }).parameters
+      try { seedCoreSet(readFileSync(join(seedDir, 'core-set.json'), 'utf8'), publicKey, { name: o.name, arch: p.arch, features: words(p.features) }, { level: ROOT_INTERFACE_LEVEL, provides: prepared.provides }) }
+      catch (e) { fail(`error: MICA_SEED_CORE_SET=${seedDir} is not a seed for ${o.name}'s root: ${(e as Error).message}`) }
+      cpSync(seedDir, join(bundleDir, 'seed'), { recursive: true })
+    }
+    else {
+      cli(['components', 'core-set', '--prepare', '--pool', join(REPO_ROOT, '_out/debs', p.arch, 'pool'), '--arch', p.arch, '--channel', 'general', '--out', join(bundleDir, 'core-set')])
+    }
+    const tools = await packager()
+    cli(['components', 'kernel', '--prepare', '--board', p.board, '--profile', p.profile, ...layoutArgs, '--input', kernelDirectory,
+      '--runkit', join(bundleDir, 'lifecycle/mica-runkit'), '--public-key', publicKey, '--out', join(bundleDir, 'kernel'),
+      ...(p.ownerConfirm === 'on' ? ['--owner-confirmation'] : []), ...(p.watchdogPolicy === undefined ? [] : ['--watchdog', JSON.stringify(p.watchdogPolicy)]),
+      ...(p.dataEncryption === undefined ? [] : ['--data-encryption', JSON.stringify(p.dataEncryption)])])
+    if (!firmwareFormat.builtHere) {
+      const ubootBinName = firmwareFormat.loaderFile(facts.firmware)
+      if (ubootBinName === '' || !existsSync(join(p.boardDir, 'uboot', ubootBinName))) fail(`error: the ${p.board} bundle carries no uboot/${ubootBinName || '?'}; a FIT board's firmware is its loader`)
+      cli(['components', 'firmware', '--prepare', '--board', p.board, ...layoutArgs, '--out', join(bundleDir, 'firmware'), '--version', version, '--input', join(p.boardDir, 'uboot', ubootBinName)])
+    }
+    else {
+      cli(['components', 'firmware', '--prepare', '--board', p.board, ...layoutArgs, '--out', join(bundleDir, 'firmware'), '--version', version])
+    }
+    const written = writeBundleRecord(bundleDir, { product: o.name, board: p.board, arch: p.arch, profile: p.profile, version, release, sourceDateEpoch: SOURCE_DATE_EPOCH,
+      grade: gradeOf(signing), secretMaterial: words(p.features).includes('wifi'), trust: trust(), locks: treeDigests(REPO_ROOT, 'locks'), boardFiles: boardFiles(), tools: { packager: tools } })
+    say(`bundle ${bundleDir}: ${written.files.length} files${written.secretMaterial ? '; it holds secret material (the access-point secret in the root)' : ''}`)
+    if (split?.step === 'bundle') return
+  }
+
+  // ASSEMBLY: the bundle checked against its record, the signing workspace and the packager before any key is
+  // opened; then signed in the order the signatures nest, and assembled.
+  const bundled = record ?? checked()
+  if (split?.step === 'assemble') clear()
+  const packagerDigest = await packager()
+  refusing(() => checkPackager(bundleDir, bundled, packagerDigest))
   for (const f of modules === undefined ? [] : [modules.key, modules.certificate])
     if (!existsSync(f)) fail(`error: ${f} does not exist; the ${p.board} kernel enforces module signatures, so its modules are signed with the driver key (MICA_MODULE_SIGNING names its directory)`)
-  cli(['components', 'kernel', '--board', p.board, '--profile', p.profile, ...layoutArgs, '--input', kernelDirectory,
-    '--runkit', join(out, 'lifecycle/mica-runkit'), '--public-key', publicKey, '--out', join(out, 'kernel'),
+  const moduleArgs = modules === undefined ? [] : ['--module-key', modules.key, '--module-cert', modules.certificate]
+  say(`=== product ${o.name}: components at version ${version} ===`)
+  cpSync(join(bundleDir, 'lifecycle'), join(out, 'lifecycle'), { recursive: true })
+  cli(['components', 'root', '--sign', '--input', join(bundleDir, 'root'), '--out', join(out, 'root'),
+    '--content-key', join(signing, 'verity/signer.key.pem'), '--content-cert', join(signing, 'verity/signer.cert.pem')])
+  copyFileSync(join(bundleDir, 'rootfs-inputs.txt'), join(out, 'rootfs-inputs.txt'))
+  if (previousDir !== '') say(reuseRoot(out, previousDir, publicKey))
+  cli(['components', 'kernel', '--sign', '--input', join(bundleDir, 'kernel'), '--out', join(out, 'kernel'),
     '--content-key', join(signing, 'verity/signer.key.pem'), '--content-cert', join(signing, 'verity/signer.cert.pem'),
-    '--boot-key', join(signing, 'boot/signer.key.pem'), '--boot-cert', join(signing, 'boot/signer.cert.pem'), ...moduleArgs,
-    ...(p.ownerConfirm === 'on' ? ['--owner-confirmation'] : []), ...(p.watchdogPolicy === undefined ? [] : ['--watchdog', JSON.stringify(p.watchdogPolicy)]),
-    ...(p.dataEncryption === undefined ? [] : ['--data-encryption', JSON.stringify(p.dataEncryption)])])
-  if (!firmwareFormat.builtHere) {
-    const ubootBinName = firmwareFormat.loaderFile(facts.firmware)
-    if (ubootBinName === '' || !existsSync(join(p.boardDir, 'uboot', ubootBinName))) fail(`error: the ${p.board} bundle carries no uboot/${ubootBinName || '?'}; a FIT board's firmware is its loader`)
-    cli(['components', 'firmware', '--board', p.board, ...layoutArgs, '--out', join(out, 'firmware'), '--metadata-key', join(signing, 'updates/signer.key.pem'),
-      '--generation', '1', '--version', version, '--input', join(p.boardDir, 'uboot', ubootBinName)])
-  }
+    '--boot-key', join(signing, 'boot/signer.key.pem'), '--boot-cert', join(signing, 'boot/signer.cert.pem'), ...moduleArgs])
+  cli(['components', 'firmware', '--sign', '--input', join(bundleDir, 'firmware'), '--out', join(out, 'firmware'), '--metadata-key', join(signing, 'updates/signer.key.pem'), '--generation', '1',
+    ...(firmwareFormat.builtHere ? ['--boot-key', join(signing, 'boot/signer.key.pem'), '--boot-cert', join(signing, 'boot/signer.cert.pem')] : [])])
+  if (seedId !== '') { cpSync(seedDir, join(out, 'core-set'), { recursive: true }); say(`Core set ${seedId} (the published seed)`) }
   else {
-    cli(['components', 'firmware', '--board', p.board, ...layoutArgs, '--out', join(out, 'firmware'), '--metadata-key', join(signing, 'updates/signer.key.pem'),
-      '--generation', '1', '--version', version, '--boot-key', join(signing, 'boot/signer.key.pem'), '--boot-cert', join(signing, 'boot/signer.cert.pem')])
+    cli(['components', 'core-set', '--sign', '--input', join(bundleDir, 'core-set'), '--generation', '1', '--product', o.name, '--root', join(out, 'root'), '--out', join(out, 'core-set'),
+      '--content-key', join(signing, 'verity/signer.key.pem'), '--content-cert', join(signing, 'verity/signer.cert.pem'), '--metadata-key', join(signing, 'updates/signer.key.pem')])
   }
   for (const generation of [o.generation - 1, o.generation]) {
     cli(['components', 'deployment', '--kernel', join(out, 'kernel'), '--root', join(out, 'root'), '--product', o.name, '--generation', String(generation), '--version', version,
@@ -454,15 +536,15 @@ export async function build(o: Options): Promise<void> {
   writeFileSync(join(out, 'updates.tsv'), updates.join(''))
   // The flashing formats of the product's image kinds, each packed and verified by its board's packer
   // (src/product/image-kinds.ts; the product reader already checked them against the board's images.tsv).
-  pack({ out, boardDir: p.boardDir, product: o.name, version, profile: p.profile, release: o.release !== '', kinds: words(p.imageKinds) })
-  if (o.release !== '') {
+  pack({ out, boardDir: p.boardDir, product: o.name, version, profile: p.profile, release: release !== '', kinds: words(p.imageKinds) })
+  if (release !== '') {
     // THE CHANNEL IS DEVELOPMENT, stated here and nowhere else: releases sign with
     // the development trust material, and the release gate refuses development-marked material on the candidate
     // and stable channels (src/image/release-manifest.ts). A customer channel is a change to
     // this line together with production keys.
-    say(`=== product ${o.name}: release ${o.release}, development channel ===`)
+    say(`=== product ${o.name}: release ${release}, development channel ===`)
     rmSync(join(out, 'release'), { recursive: true, force: true })
-    writeFileSync(join(out, 'release-notes.md'), releaseNotes(o.release, o.name, p.board, p.profile, p.features, p.claim, p.ssh, p.engine))
+    writeFileSync(join(out, 'release-notes.md'), releaseNotes(release, o.name, p.board, p.profile, p.features, p.claim, p.ssh, p.engine))
     const image = imagePath(out)
     // The package inventory the root ships, read out of the signed root: the composer rewrites
     // /usr/share/mica/manifest.tsv to the packages whose files the selection kept.
@@ -471,14 +553,16 @@ export async function build(o: Options): Promise<void> {
       'unsquashfs', '-cat', '/root-component/rootfs.img', 'usr/share/mica/manifest.tsv'], { stdout: 'pipe', stderr: 'inherit' })
     if (r.exitCode !== 0) fail('', r.exitCode)
     writeFileSync(join(out, 'release-packages.tsv'), r.stdout)
-    cli(['release', 'assemble', '--channel', 'development', '--profile', p.profile, '--board', p.board, '--version', o.release,
+    cli(['release', 'assemble', '--channel', 'development', '--profile', p.profile, '--board', p.board, '--version', release,
       '--image', image, '--update', join(out, 'update.micaupd'), '--firmware', join(out, 'firmware'),
-      '--package-manifest', join(out, 'release-packages.tsv'), '--runtime-report', join(out, 'build/rootfs-report.runtime.json'),
-      '--baked-meta', join(out, 'build/compose/meta-public/usr/share/mica/meta'), '--notes', join(out, 'release-notes.md'),
+      '--package-manifest', join(out, 'release-packages.tsv'), '--runtime-report', join(bundleDir, 'release-inputs/rootfs-report.runtime.json'),
+      '--baked-meta', join(bundleDir, 'release-inputs/meta'), '--notes', join(out, 'release-notes.md'),
       '--out', join(out, 'release'), '--public-key', join(signing, 'updates/public.key')])
     cli(['release', 'gate', '--dir', join(out, 'release'), '--public-key', join(signing, 'updates/public.key')])
   }
   writeFileSync(join(out, 'receipt.txt'), want)
+  // The single call's bundle was the build's own intermediate: the output is the same as before the split.
+  if (split === undefined) rmSync(bundleDir, { recursive: true })
   say(`=== product ${o.name}: done ===`)
   for (const l of readFileSync(join(out, 'image/SHA256SUMS'), 'utf8').split('\n').filter(l => l !== '')) say(`${out}/image/${l.split(/\s+/)[1]}`)
   say(join(out, 'update.micaupd'))

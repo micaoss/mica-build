@@ -43,7 +43,7 @@ function docker(args: string[]) {
  * src/boot/build-tools.ts and src/product/build.ts), never the local image id, which a rebuild of the same
  * inputs moves.
  */
-function packagerInputs(image: string) {
+export function packagerInputs(image: string) {
   const inputs = docker(['image', 'inspect', '--format', '{{index .Config.Labels "mica.boot.inputs"}}', image])
   if (!/^[0-9a-f]{64}$/.test(inputs)) throw new Error(`Packaging tools image ${image} carries no mica.boot.inputs label; rebuild it with src/boot/build-tools.ts`)
   return inputs

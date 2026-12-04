@@ -22,6 +22,17 @@ describe('the command line', () => {
     expect(parseArgs(['p', '--release', '20260923-1200'])).toEqual({ name: 'p', mode: 'build', release: '20260923-1200', stamp: '20260923-1200', generation: 2 })
     expect(parseArgs(['p', '--release', '20260923-1200', '--generation', '5'])).toMatchObject({ release: '20260923-1200', generation: 5 })
   })
+  test('--bundle and --assemble take a directory, after the mode', () => {
+    expect(parseArgs(['p', '--bundle', 'd'])).toEqual({ name: 'p', mode: 'build', release: '', stamp: '', generation: 2, split: { step: 'bundle', dir: 'd' } })
+    expect(parseArgs(['p', '--version', 'v1', '--bundle', 'd'])).toMatchObject({ stamp: 'v1', split: { step: 'bundle', dir: 'd' } })
+    expect(parseArgs(['p', '--release', '20260923-1200', '--bundle', 'd'])).toMatchObject({ release: '20260923-1200', split: { step: 'bundle' } })
+    expect(parseArgs(['p', '--assemble', 'd'])).toMatchObject({ generation: 2, split: { step: 'assemble', dir: 'd' } })
+    expect(parseArgs(['p', '--generation', '4', '--assemble', 'd'])).toMatchObject({ generation: 4, split: { step: 'assemble', dir: 'd' } })
+    for (const [argv, fragment] of [
+      [['p', '--bundle'], 'usage'], [['p', '--bundle', '--verify'], 'usage'], [['p', '--verify', '--bundle', 'd'], 'takes no --bundle'],
+      [['p', '--generation', '3', '--bundle', 'd'], 'the generation is assembly\'s'], [['p', '--version', 'v', '--assemble', 'd'], 'out of the bundle'],
+    ] as [string[], string][]) expect(() => parseArgs(argv)).toThrow(fragment)
+  })
   test('the refusals: no name, a bad mode, a missing stamp, a generation below 2, a release name out of form', () => {
     for (const [argv, fragment] of [
       [[], 'usage'], [['p', '--bogus'], 'usage'], [['p', '--verify', 'x'], 'usage'], [['p', '--version'], 'usage'], [['p', 'extra'], 'usage'],
