@@ -22,6 +22,7 @@
 //   rootfs-content.sha256: the digest of what the root packs minus the release's stamp (/etc/issue,
 //     /usr/lib/os-release), stages/compose/scripts/pack-content-digest.sh; a release reuses the previous release's
 //     root component when it matches (src/product/build.ts)
+//   rootfs-content.tsv: the listing that digest is taken over, to diff two builds' roots
 //   pkg-logs/: dpkg.log, alternatives.log and apt/, taken out of /var/log by the finalizer
 //   factory-root.oci: the packed root as an OCI image archive; `docker load -i` it
 //   factory-root.txt: what that archive is -- ref, platform, size, sha256
