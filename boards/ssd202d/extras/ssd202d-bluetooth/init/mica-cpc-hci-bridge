@@ -1,13 +1,15 @@
 #!/sbin/openrc-run
 # cpc-hci-bridge, the user's (RADIO_DIR/bin/cpc-hci-bridge, /usr/lib/mica/ssd202d/radio.sh): the radio module's BLE
 # endpoint through cpcd as a pty, which the bridge links as pts_hci in its working directory, /run/mica/cpc-hci/.
-# /etc/mica/bt.conf names that link, so mica-bt (after this service) attaches it as hci0. The start waits for the
-# link: cpcd reaches the module some seconds after its own start, and the bridge needs it. Without the bundle, or
-# without cpcd, it starts nothing.
+# The start waits for the link: cpcd reaches the module some seconds after its own start, and the bridge needs it.
+# Once the link is there, it puts bt.conf, which names the link, at /run/mica/cpc-hci/bt.conf, where /etc/mica/bt.conf
+# points, so mica-bt (after this service) attaches it as hci0. Without the bundle, without cpcd, or without the
+# link, there is no bt.conf and mica-bt starts nothing.
 
 description="CPC to HCI bridge from the user's radio bundle"
 PIDFILE=/run/mica-cpc-hci-bridge.pid
 LINK=/run/mica/cpc-hci/pts_hci
+CONF=/run/mica/cpc-hci/bt.conf
 WAIT=30
 
 depend() {
@@ -24,7 +26,7 @@ start() {
         return 0
     fi
     radio_cmd cpc-hci-bridge
-    mkdir -p "${LINK%/*}" && rm -f "$LINK"
+    mkdir -p "${LINK%/*}" && rm -f "$LINK" "$CONF"
     ebegin "Starting the CPC to HCI bridge from $RADIO_DIR"
     local n=0
     while [ "$n" -lt "$WAIT" ]; do
@@ -34,7 +36,11 @@ start() {
             start-stop-daemon --start --background --make-pidfile --pidfile "$PIDFILE" --chdir "${LINK%/*}" \
                 --env LD_LIBRARY_PATH="$RADIO_DIR/lib" --exec "$radio_exec" -- $radio_pre cpcd_0
         fi
-        [ -e "$LINK" ] && { eend 0; return 0; }
+        if [ -e "$LINK" ]; then
+            cp /usr/lib/mica/ssd202d/bt.conf "$CONF"
+            eend $?
+            return
+        fi
         sleep 1
         n=$((n + 1))
     done
@@ -45,6 +51,6 @@ stop() {
     [ -e "$PIDFILE" ] || return 0
     ebegin "Stopping the CPC to HCI bridge"
     start-stop-daemon --stop --quiet --pidfile "$PIDFILE"
-    rm -f "$LINK"
+    rm -f "$LINK" "$CONF"
     eend 0
 }

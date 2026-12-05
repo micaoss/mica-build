@@ -17,7 +17,8 @@ RUN set -eu; \
     done; \
     install -D -m 0644 /in/init/radio.sh /stage/usr/lib/mica/ssd202d/radio.sh; \
     install -D -m 0644 /in/init/cpcd.conf /stage/etc/mica/cpcd.conf; \
-    install -D -m 0644 /in/init/bt.conf /stage/etc/mica/bt.conf; \
+    install -D -m 0644 /in/init/bt.conf /stage/usr/lib/mica/ssd202d/bt.conf; \
+    ln -s /run/mica/cpc-hci/bt.conf /stage/etc/mica/bt.conf; \
     install -d /stage/etc/runlevels/default; \
     for s in mica-ssd202d-radio-reset mica-cpcd mica-cpc-hci-bridge mica-bt; do \
         ln -s "/etc/init.d/$s" "/stage/etc/runlevels/default/$s"; \

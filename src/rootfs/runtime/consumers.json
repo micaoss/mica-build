@@ -376,10 +376,10 @@
     },
     "mica-ssd202d-bluetooth": {
       "roots": [
-        {"paths": ["/usr/share/doc/*/copyright", "/etc/mica/cpcd.conf", "/etc/mica/bt.conf", "/usr/lib/mica/ssd202d/radio.sh"], "kind": "resource", "reason": "the package's licence, cpcd's settings for the module's UART, the HCI mica-bt attaches, and the radio bundle's contract the services read", "packages": ["mica-ssd202d-bluetooth"]},
+        {"paths": ["/usr/share/doc/*/copyright", "/etc/mica/cpcd.conf", "/usr/lib/mica/ssd202d/bt.conf", "/usr/lib/mica/ssd202d/radio.sh"], "kind": "resource", "reason": "the package's licence, cpcd's settings for the module's UART, the HCI mica-bt attaches (copied by mica-cpc-hci-bridge), and the radio bundle's contract the services read", "packages": ["mica-ssd202d-bluetooth"]},
         {"paths": ["/etc/init.d/*", "/etc/runlevels/*/*"], "kind": "resource", "reason": "the radio reset, cpcd and the HCI bridge from the user's bundle, and the default-runlevel links of them and of mica-bt", "packages": ["mica-ssd202d-bluetooth"], "when": "openrc"}
       ],
-      "runtime_links": []
+      "runtime_links": [{"path": "/etc/mica/bt.conf", "target": "/run/mica/cpc-hci/bt.conf", "generator": "mica-cpc-hci-bridge, which copies /usr/lib/mica/ssd202d/bt.conf once the bridge's pty link is there; until then the link dangles and mica-bt starts nothing", "ordering": "mica-cpc-hci-bridge before mica-bt", "test": "the step 2 QEMU boots (no bundle, stub bundle) and the bench", "requires": ["/etc/init.d/mica-cpc-hci-bridge", "/usr/lib/mica/ssd202d/bt.conf"]}]
     },
     "mica-s905x5m-bluetooth": {
       "roots": [

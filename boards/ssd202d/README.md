@@ -95,8 +95,9 @@ the default runlevel:
 2. `mica-cpcd`: the bundle's `cpcd` with this board's `/etc/mica/cpcd.conf` (`/dev/ttyS1`, 576000, RTS/CTS,
    encryption off, cpcd's own reset pins off); the bundle's own `cpcd.conf` is not read.
 3. `mica-cpc-hci-bridge`: the bundle's bridge in `/run/mica/cpc-hci/`, where it links its pty as `pts_hci`; the
-   start waits up to 30 s for the link.
-4. `mica-bt`: attaches `/run/mica/cpc-hci/pts_hci` (`/etc/mica/bt.conf`), and `bluetoothd` takes `hci0`.
+   start waits up to 30 s for the link, then puts `bt.conf` there (`/etc/mica/bt.conf` links to it).
+4. `mica-bt`: attaches `/run/mica/cpc-hci/pts_hci` (`/etc/mica/bt.conf`), and `bluetoothd` takes `hci0`. With no
+   `bt.conf` (no bundle, or no pty) it starts nothing and is not failed.
 
 The user's own `zigbeed` and `otbr-agent` connect to `cpcd_0` after `mica-cpcd`; the user's own `cpcd` must not run
 beside it (two daemons on ttyS1 break both). Without the bundle `mica-cpcd` and the bridge start nothing and say so,
