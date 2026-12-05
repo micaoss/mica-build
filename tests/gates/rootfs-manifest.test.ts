@@ -132,6 +132,23 @@ test('the storage model selects its packages, and mica-storage-ubi replaces fdis
   await expect(of('nand')).rejects.toThrow('neither gpt nor ubi')
 })
 
+// The bluetooth radio is mica-bluetooth on systemd and mica-bluetooth-mini on OpenRC (INIT_TAKES): an OpenRC root
+// cannot carry the udev Debian's bluez depends on. The product names the radio only.
+test('the bluetooth radio takes mica-bluetooth-mini on OpenRC and mica-bluetooth on systemd', async () => {
+  const of = async (init: string) => resolve({ board: 'cx3576', boardDir: bd('cx3576'), features: 'bluetooth', init, packagesDir: PACKAGES_DIR, declared })
+  const openrc = await of('openrc'), systemd = await of('systemd')
+  expect(openrc).toContain('mica-bluetooth-mini')
+  expect(openrc).not.toContain('mica-bluetooth')
+  expect(systemd).toContain('mica-bluetooth')
+  expect(systemd).not.toContain('mica-bluetooth-mini')
+  // A manifest that names the OpenRC package by hand is refused on systemd, and not on OpenRC.
+  const dir = mutate('bluetooth-mini-by-hand')
+  writeFileSync(join(dir, 'radio-bluetooth.pkgs'), 'mica-bluetooth-mini\n')
+  const bySystemd = await run(dir, 'cx3576', bd('cx3576'), 'bluetooth', undefined, 'systemd')
+  expect(bySystemd.ok ? '' : bySystemd.message).toContain('which only the openrc init takes')
+  expect((await run(dir, 'cx3576', bd('cx3576'), 'bluetooth', undefined, 'openrc')).ok).toBe(true)
+})
+
 test.each(boards().map(b => b.name).filter(b => b !== 'cx3576'))('the floor composes on %s with no feature', async (board) => {
   const r = await run(PACKAGES_DIR, board, bd(board), '')
   expect(r.ok ? '' : r.message).toBe('')

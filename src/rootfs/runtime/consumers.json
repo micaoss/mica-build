@@ -315,6 +315,15 @@
       ],
       "runtime_links": []
     },
+    "mica-bluetooth-mini": {
+      "roots": [
+        {"paths": ["/usr/libexec/bluetooth/bluetoothd", "/usr/bin/btattach"], "kind": "executable", "reason": "selected radio entrypoints: bluez's daemon and the HCI attach, compiled without udev (no bluetoothctl)"},
+        {"paths": ["/usr/lib/systemd/system/*.service", "/usr/lib/systemd/system/*.d/*.conf", "/etc/systemd/system/*.service", "/etc/systemd/system/*.mount", "/etc/systemd/system/*.wants/*", "/usr/share/dbus-1/system.d/*.conf", "/usr/share/dbus-1/system-services/*.service", "/usr/share/doc/*/copyright", "/usr/bin/*", "/usr/sbin/*", "/usr/lib/mica/hwinit-*", "/etc/mica/*.conf"], "kind": "resource", "reason": "selected radio helpers (rfkill), D-Bus policy and activation, and units", "packages": ["mica-bluetooth-mini", "rfkill"]},
+        {"paths": ["/usr/lib/mica/bluetooth/main.conf"], "packages": ["mica-bluetooth-mini"], "kind": "resource", "reason": "bluetoothd's configuration, which bluetooth.service's drop-in and mica-bluetoothd pass with -f in place of bluez's main.conf"},
+        {"paths": ["/etc/init.d/*", "/etc/runlevels/*/*"], "packages": ["mica-bluetooth-mini"], "kind": "resource", "reason": "mica-bt and mica-bluetoothd, the HCI attach and the daemon under OpenRC, the daemon in the default runlevel", "when": "openrc"}
+      ],
+      "runtime_links": []
+    },
     "mica-board-*": {
       "roots": [
         {"paths": ["/usr/lib/tmpfiles.d/*.conf", "/etc/tmpfiles.d/*.conf", "/usr/lib/sysusers.d/*.conf", "/etc/mica/*.conf", "/etc/dbus-1/system.d/*.conf", "/usr/share/dbus-1/system.d/*.conf", "/usr/share/dbus-1/system-services/*.service", "/usr/share/dbus-1/interfaces/*.xml", "/usr/share/doc/*/copyright", "/etc/fstab", "/usr/bin/*", "/usr/lib/mica/hwinit-*", "/usr/lib/mica/mica-*", "/usr/lib/mica/*/*.conf", "/usr/lib/mica/*/*.sh", "/usr/share/mica/*.png", "/usr/share/mica/board/interfaces.json", "/usr/share/mica/defaults/*.json"], "kind": "resource", "reason": "selected board storage, console, branding, component/radio initialization and policy", "packages": ["mica-board-*"]},

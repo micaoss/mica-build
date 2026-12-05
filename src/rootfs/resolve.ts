@@ -44,6 +44,12 @@ export type Inputs = { board: string, boardDir: string, features: string, init?:
  * DATA is UBIFS (mica-system-base:docs/floor-and-options.md, "armhf: DATA in UBI"). */
 const STANDS_IN: Readonly<Record<string, readonly string[]>> = { 'mica-storage-ubi': ['e2fsprogs', 'fdisk'] }
 
+/** The package an init takes in place of one a manifest names. An OpenRC root keeps /dev with mica-mdev and cannot
+ * carry udev, on which Debian's bluez under mica-bluetooth depends; it takes mica-bluetooth-mini, which provides
+ * mica-bluetooth with a bluez of its own (mica-system-base debs/mica-bluetooth-mini). A product names neither: it
+ * names the radio, and its init decides. */
+export const INIT_TAKES: Readonly<Record<string, Readonly<Record<string, string>>>> = { openrc: { 'mica-bluetooth': 'mica-bluetooth-mini' } }
+
 function die(message: string): never {
   throw new ResolveError(`error: ${message}`)
 }
@@ -183,7 +189,15 @@ export async function resolve(inputs: Inputs): Promise<string[]> {
     boardPackages = boardPackages.map(p => p === from ? to : p)
   }
   if (!resolved.some(p => boardPackages.includes(p))) die(`the resolution for --board ${inputs.board} carries NO board package. ${boardDir}/board.pkgs named none, so the image would have none of the layout files rendered from the board's board.env -- an artifact that composes and cannot boot`)
-  resolved = [...new Set(resolved)].filter(p => !replaced.has(p)).sort()
+  const takes = INIT_TAKES[init] ?? {}
+  for (const [from, to] of Object.entries(takes))
+    if (resolved.includes(from) && !declared.has(to)) die(`the ${init} init takes ${to} in place of ${from}, and no pin or producer of this tree declares ${to}`)
+  for (const [other, table] of Object.entries(INIT_TAKES)) {
+    if (other === init) continue
+    for (const to of Object.values(table))
+      if (resolved.includes(to)) die(`the resolution names ${to}, which only the ${other} init takes (in place of ${Object.keys(table).find(k => table[k] === to)}); a manifest names it by hand for the ${init} init`)
+  }
+  resolved = [...new Set(resolved.map(p => takes[p] ?? p))].filter(p => !replaced.has(p)).sort()
   // One engine per root: mica-docker conflicts with mica-podman, and a docker root carries no mica-containerd (it is
   // mica-podman's), so a manifest that names the other engine's package is refused here rather than by dpkg.
   if (resolved.includes('mica-podman') && resolved.includes('mica-docker')) die(`the resolution carries both mica-podman and mica-docker. A product carries one container engine, its CONTAINER_ENGINE's (engine-${engine || 'podman'}.pkgs); a manifest it reads names the other`)
