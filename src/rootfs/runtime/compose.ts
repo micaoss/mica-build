@@ -1,6 +1,6 @@
 // Connect disposable installation, explicit runtime selection and rootfs reports.
 //
-//   bun src/rootfs/runtime/compose.ts snapshot --root R --output J
+//   bun src/rootfs/runtime/compose.ts snapshot --root R --output J [--clamp-mtime N]
 //   bun src/rootfs/runtime/compose.ts compare --root R --snapshot J
 //   bun src/rootfs/runtime/compose.ts compose --root R --output O --inputs I --arch A --epoch N --debug D --report J [--rules RULES]
 //   bun src/rootfs/runtime/compose.ts measure-packed --root R --out DIR
@@ -27,7 +27,9 @@ function devNumbers(rdev: bigint): [number, number] {
   return [major, minor]
 }
 
-export function snapshot(root: string): Obj {
+/** Every node's metadata under root. With clampNs, a node's mtime is recorded as at most clampNs: the time the
+ *  packed root carries it at (mksquashfs -all-time), so a time written during the build is not recorded. */
+export function snapshot(root: string, clampNs?: bigint): Obj {
   const rows: Obj = {}
   const groups = new Map<string, string>()
   for (const path of treePaths(root)) {
@@ -49,6 +51,7 @@ export function snapshot(root: string): Obj {
       if (!groups.has(k)) groups.set(k, path)
       row.hardlink = groups.get(k)!
     }
+    if (clampNs !== undefined && typeof row.mtime_ns === 'bigint' && row.mtime_ns > clampNs) row.mtime_ns = clampNs
     rows[path] = row
   }
   return rows
@@ -505,8 +508,10 @@ export function main(argv: string[]): number {
   try {
     const action = argv[0]
     if (action === 'snapshot') {
-      const a = parseArgs(argv.slice(1), ['root', 'output'])
-      writeJson(hostPath(a.output!), snapshot(hostPath(a.root!)))
+      const a = parseArgs(argv.slice(1), ['root', 'output'], { 'clamp-mtime': '' })
+      const clamp = a['clamp-mtime']!
+      require(clamp === '' || /^\d+$/.test(clamp), `--clamp-mtime is not whole seconds: ${clamp}`)
+      writeJson(hostPath(a.output!), snapshot(hostPath(a.root!), clamp === '' ? undefined : BigInt(clamp) * 1000000000n))
     }
     else if (action === 'compare') {
       const a = parseArgs(argv.slice(1), ['root', 'snapshot'])

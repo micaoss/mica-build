@@ -351,6 +351,26 @@ describe('runtime composition', () => {
     expect(r.stderr).toContain('unsupported node:')
   })
 
+  test('snapshot --clamp-mtime records no mtime later than the packed root carries', () => {
+    const late = join(f.root, 'etc/late'), early = join(f.root, 'etc/early')
+    mkdirSync(dirname(late), { recursive: true })
+    writeFileSync(late, 'written during the build\n')
+    writeFileSync(early, 'from a package\n')
+    utimeNs(late, 2000000000n * 1000000000n)
+    utimeNs(early, 500000000n * 1000000000n + 7n)
+    let r = c.command('snapshot', { 'root': f.root, 'output': c.in('clamped.json'), 'clamp-mtime': '1000000000' })
+    expect(r.exitCode, r.stderr).toBe(0)
+    const clamped = parse(text(c.in('clamped.json'))) as Obj
+    expect(get(clamped, '/etc/late', 'mtime_ns')).toBe(1000000000n * 1000000000n)
+    expect(get(clamped, '/etc/early', 'mtime_ns')).toBe(500000000n * 1000000000n + 7n)
+    r = c.command('snapshot', { root: f.root, output: c.in('real.json') })
+    expect(r.exitCode, r.stderr).toBe(0)
+    expect(get(parse(text(c.in('real.json'))) as Obj, '/etc/late', 'mtime_ns')).toBe(2000000000n * 1000000000n)
+    r = c.command('snapshot', { 'root': f.root, 'output': c.in('refused.json'), 'clamp-mtime': '1e9' })
+    expect(r.exitCode).not.toBe(0)
+    expect(r.stderr).toContain('--clamp-mtime is not whole seconds')
+  })
+
   test('snapshot refuses changed bootstrap device identity', () => {
     for (const [major, minor, mode, uid] of [[1, 3, 0o666, 0], [5, 1, 0o600, 0], [5, 1, 0o666, 123]] as [number, number, number, number][]) {
       const path = c.bootstrapDevice('console', major, minor, mode)

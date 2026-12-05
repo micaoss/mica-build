@@ -93,13 +93,16 @@ RUN install -d -m 0755 /usr/share/mica && \
     >/usr/share/mica/manifest.tsv && \
     cp /usr/share/mica/manifest.tsv /mica-build-inputs/manifest.tsv
 
-# Read the configured target without running it or changing its metadata.
+# Read the configured target without running it or changing its metadata. A time written during the build is
+# recorded as SQUASHFS_TIME, the time the packed root carries every node at (-all-time), so two builds of one
+# tree record the same capture.
 FROM pack-tools AS captured
+ARG SQUASHFS_TIME
 RUN --network=none \
     --mount=type=bind,from=inventoried,source=/,target=/installed \
     --mount=type=bind,source=src/rootfs/runtime,target=/mica-runtime \
     mkdir /capture && \
-    bun /mica-runtime/compose.ts snapshot --root /installed --output /capture/configured.json
+    bun /mica-runtime/compose.ts snapshot --root /installed --output /capture/configured.json --clamp-mtime "$SQUASHFS_TIME"
 
 FROM inventoried AS closed
 COPY --from=captured /capture/configured.json /mica-build-inputs/configured.json
