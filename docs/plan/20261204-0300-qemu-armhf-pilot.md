@@ -1,5 +1,8 @@
 # qemu-armhf pilot: the first board through the r3-M flow
 
+> **SUPERSEDED** (2026-12-05) by [the mini-x64 pilot](20261205-1900-mini-x64-pilot.md): the user wants the pilot on
+> an x64 board. Kept for its history; micaoss/mica-board-qemu-armhf is not created.
+
 > Status: **APPROVED inside mica-build** (the master, 2026-12-04, r153 answer): steps 1b, 1c, 1d, 2a-2e, 3 and P0, each
 > its own PR with its probe. The platform release (step 3) is a release: on the master's word, which needs the user's.
 > - The repository micaoss/mica-board-qemu-armhf (public, created with gh repo create) is NOT approved yet: the master
