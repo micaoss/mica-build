@@ -86,7 +86,7 @@ the user's radio bundle at `/srv/radio` (on DATA). The bundle's contract (`/usr/
 |---|---|
 | `/srv/radio/bin/cpcd`, `/srv/radio/bin/cpc-hci-bridge` | executables |
 | `/srv/radio/lib/` | their libraries (`libcpc.so.*`), on `LD_LIBRARY_PATH` |
-| `/srv/radio/lib/ld-musl-armhf.so.1` | optional: for a bundle built against musl, the binaries run through it (this root's libc is glibc) |
+| `/srv/radio/lib/ld-musl-armhf.so.1` | optional: for a bundle built against musl, each binary runs as `ld-musl-armhf.so.1 --library-path /srv/radio/lib /srv/radio/bin/<binary>` (this root's libc is glibc) |
 
 The board's package `mica-ssd202d-bluetooth` (`extras/ssd202d-bluetooth`) runs that chain in its own order, all in
 the default runlevel:
@@ -100,8 +100,9 @@ the default runlevel:
 
 The user's own `zigbeed` and `otbr-agent` connect to `cpcd_0` after `mica-cpcd`; the user's own `cpcd` must not run
 beside it (two daemons on ttyS1 break both). Without the bundle `mica-cpcd` and the bridge start nothing and say so,
-`mica-bt` finds no pty, and `bluetoothd` runs with no adapter. By hand (`/sys/class/rfkill/rfkill*/soft` holds a soft
-block):
+`mica-bt` finds no pty, and `bluetoothd` runs with no adapter. `/srv` is a DATA project directory: an
+application-data reset clears it and the bundle with it, so after such a reset the board is back in that no-adapter
+state until the user puts the bundle back. By hand (`/sys/class/rfkill/rfkill*/soft` holds a soft block):
 
 ```sh
 rc-service mica-cpc-hci-bridge status
