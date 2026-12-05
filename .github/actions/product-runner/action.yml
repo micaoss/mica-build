@@ -1,0 +1,44 @@
+# The runner setup both jobs of release-product.yml share, before any trust material is on the runner's disk: the
+# docker image store and network the build and the harness need, the packaging tools' emulation on arm64, and the
+# cached archives. Run after the checkout.
+name: product-runner
+description: The runner setup of a release product job
+inputs:
+  arch:
+    required: true
+runs:
+  using: composite
+  steps:
+    # The pack stage exports the factory root as an OCI archive, which the
+    # docker driver can do only over the containerd image store; the hosted
+    # runners ship the classic store.
+    - name: The containerd image store
+      shell: bash
+      run: |
+        set -euo pipefail
+        config=/etc/docker/daemon.json
+        { sudo cat "$config" 2>/dev/null || echo '{}'; } | jq '.features["containerd-snapshotter"] = true' >"$RUNNER_TEMP/daemon.json"
+        sudo install -m 0644 "$RUNNER_TEMP/daemon.json" "$config"
+        sudo systemctl restart docker
+        [ "$(docker info -f '{{range .DriverStatus}}{{if eq (index . 0) "driver-type"}}{{index . 1}}{{end}}{{end}}')" = io.containerd.snapshotter.v1 ] ||
+          { echo "error: docker did not come back on the containerd image store" >&2; docker info >&2; exit 1; }
+    # The harness attaches its containers to the network named traefik.
+    - name: The container network the harness attaches to
+      shell: bash
+      run: docker network inspect traefik >/dev/null 2>&1 || docker network create --label ai-agent=true traefik
+    # The packaging tool images (src/boot/build-tools.ts, stages/boot/Dockerfile.fit) are
+    # linux/amd64 on every runner, so their packager identity is one image;
+    # on the arm64 runner they run under emulation. The root itself is
+    # composed and executed natively.
+    - name: Emulation for the linux/amd64 packaging tools
+      if: inputs.arch == 'arm64'
+      uses: docker/setup-qemu-action@v4
+      with:
+        platforms: linux/amd64
+    - name: Restore the archives
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          _out/cache/pool
+          _out/cache/debian
+        key: pool-${{ inputs.arch }}-${{ hashFiles('locks/*.lock', 'locks/pins/*.pin') }}

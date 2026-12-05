@@ -5,14 +5,20 @@
 # publishes what it uploads; ci.yml calls it with a fixture tag and no release history, and
 # publishes nothing, so a release is never the first run of this path.
 #
-# SIGNING. The release trust material: the private keys are the repository secrets
-# MICA_RELEASE_VERITY_KEY, MICA_RELEASE_BOOT_KEY, MICA_RELEASE_UPDATES_KEY and
-# MICA_RELEASE_MODULE_KEY, their public halves the repository variables
-# MICA_VERITY_TRUST_CERT, MICA_BOOT_TRUST_CERT, MICA_UPDATES_PUBLIC_KEY and
-# MICA_MODULE_TRUST_CERT, written to a private directory of the runner. The driver
-# key is the mica channel's; local builds sign modules with test/ (meta/modules).
-# The grade follows the certificates: MICA-development-* certificates write the
-# development-grade marker the image reports; mixed grades are refused.
+# TWO JOBS, SPLIT AT THE FIRST SIGNATURE (docs/design/bundle.md). The bundle job holds no secret: it composes
+# the product and writes its bundle (`product-build --bundle`) against the public certificates alone, attests the
+# bundle's tar (actions/attest-build-provenance, the job's OIDC token) and uploads it. The assemble job is the one
+# job given the release keys: it checks the attestation (reported, never enforced, until step 2e), assembles the
+# bundle (`product-build --assemble`, which refuses a bundle that differs from its record before it opens a key),
+# verifies and boots the signed product, and collects it. A product with the wifi feature composes its
+# access-point secret into its root, so its bundle is secret material: the assemble job builds it in one call, and
+# no bundle job ever holds a secret (bundle.json and the attestation are still written there).
+#
+# SIGNING. The private keys are the repository secrets MICA_RELEASE_VERITY_KEY, MICA_RELEASE_BOOT_KEY,
+# MICA_RELEASE_UPDATES_KEY and MICA_RELEASE_MODULE_KEY, their public halves the repository variables
+# MICA_VERITY_TRUST_CERT, MICA_BOOT_TRUST_CERT, MICA_UPDATES_PUBLIC_KEY and MICA_MODULE_TRUST_CERT
+# (bin/release-signing.sh). The driver key is the mica channel's; local builds sign modules with test/
+# (meta/modules). The grade follows the certificates.
 
 name: release-product
 
@@ -98,7 +104,118 @@ env:
   MICA_VERIFY_CONTAINER: "1"
 
 jobs:
-  product:
+  # Everything up to the first signature, with no secret: the bundle of a product without the wifi feature.
+  bundle:
+    runs-on: ${{ inputs.runner }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      split: ${{ steps.mode.outputs.split }}
+      attested: ${{ steps.attest.outcome == 'success' }}
+    steps:
+      - name: The caller's inputs
+        if: inputs.board-repo != ''
+        env:
+          ENGINE_REF: ${{ inputs.engine-ref }}
+          BOARD_REF: ${{ inputs.board-ref }}
+        run: |
+          [ -n "${ENGINE_REF}" ] || { echo "error: a board repository names the engine-ref it runs" >&2; exit 1; }
+          [ -n "${BOARD_REF}" ] || { echo "error: a board repository names the board-ref it builds" >&2; exit 1; }
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.board-repo != '' && 'micaoss/mica-build' || github.repository }}
+          ref: ${{ inputs.board-repo != '' && inputs.engine-ref || '' }}
+      - uses: ./.github/actions/board-source
+        if: inputs.board-repo != ''
+        with:
+          board-repo: ${{ inputs.board-repo }}
+          board-path: ${{ inputs.board-path }}
+          ref: ${{ inputs.board-ref }}
+      - uses: ./.github/actions/product-runner
+        with:
+          arch: ${{ inputs.arch }}
+      - name: The public trust material
+        env:
+          VERITY_CERT: ${{ vars.MICA_VERITY_TRUST_CERT }}
+          BOOT_CERT: ${{ vars.MICA_BOOT_TRUST_CERT }}
+          UPDATES_PUBLIC: ${{ vars.MICA_UPDATES_PUBLIC_KEY }}
+          MODULE_CERT: ${{ vars.MICA_MODULE_TRUST_CERT }}
+        run: bash bin/release-signing.sh public "$GITHUB_WORKSPACE/_out/release-signing"
+      - uses: ./.github/actions/product-board
+        with:
+          product: ${{ inputs.product }}
+          board: ${{ inputs.board }}
+          arch: ${{ inputs.arch }}
+          built: ${{ inputs.built }}
+      # A wifi product's root holds its access-point secret (src/rootfs/build.ts), so its bundle is secret material
+      # and the assemble job composes it; keyed on the product's features, never on a board.
+      - name: Where ${{ inputs.product }} is composed
+        id: mode
+        env:
+          PRODUCT: ${{ inputs.product }}
+        run: |
+          set -euo pipefail
+          features="$(bash bin/bun.sh src/cli.ts product "${PRODUCT}" | sed -n 's/^FEATURES="\(.*\)"$/\1/p')"
+          case " ${features} " in
+            *" wifi "*) echo "split=false" >>"$GITHUB_OUTPUT"
+              echo "${PRODUCT}: wifi, its bundle holds the access-point secret; composed in the assemble job" >>"$GITHUB_STEP_SUMMARY" ;;
+            *) echo "split=true" >>"$GITHUB_OUTPUT" ;;
+          esac
+      # A released image carries the published core set of the general channel as its seed (src/release/core.ts),
+      # so a core release (release-core.yml) comes before a channel's first product release. Without release
+      # history the build signs the pinned components as its own set.
+      - name: The seed core set, the newest published one of the general channel
+        if: inputs.history == 'github' && steps.mode.outputs.split == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash bin/bun.sh src/cli.ts core-release seed "${{ inputs.arch }}" "$GITHUB_WORKSPACE/_out/seed-core-set"
+          echo "MICA_SEED_CORE_SET=$GITHUB_WORKSPACE/_out/seed-core-set" >>"$GITHUB_ENV"
+      - name: The bundle of ${{ inputs.product }} for ${{ inputs.tag }}
+        if: steps.mode.outputs.split == 'true'
+        env:
+          TAG: ${{ inputs.tag }}
+          PRODUCT: ${{ inputs.product }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash bin/bun.sh src/cli.ts product-build "${PRODUCT}" --release "${TAG##*.}" --bundle "$GITHUB_WORKSPACE/_out/bundle/${PRODUCT}"
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C _out/bundle -cf "_out/bundle-${PRODUCT}.tar" "${PRODUCT}"
+          sha256sum "_out/bundle-${PRODUCT}.tar" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Who made the bundle: the provenance of its tar, signed with the job's OIDC token through Sigstore and kept
+      # in the repository's attestations. A context without the token (a fork's pull request) is not attested; the
+      # job goes on, and the assemble job reports it.
+      - name: Attest the bundle
+        id: attest
+        if: steps.mode.outputs.split == 'true'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: _out/bundle-${{ inputs.product }}.tar
+      - name: Whether the bundle is attested
+        if: steps.mode.outputs.split == 'true'
+        env:
+          OUTCOME: ${{ steps.attest.outcome }}
+          URL: ${{ steps.attest.outputs.attestation-url }}
+        run: |
+          if [ "$OUTCOME" = success ]; then echo "bundle attested: $URL"; else echo "bundle not attested (the attestation step: $OUTCOME)"; fi | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: steps.mode.outputs.split == 'true'
+        with:
+          name: bundle-${{ inputs.product }}
+          path: _out/bundle-${{ inputs.product }}.tar
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+  # The one job with the release keys: the bundle assembled and signed (or, for a wifi product, built in one call),
+  # verified, booted and collected.
+  assemble:
+    needs: bundle
+    permissions:
+      contents: read
     runs-on: ${{ inputs.runner }}
     steps:
       - name: The caller's inputs
@@ -119,112 +236,26 @@ jobs:
           board-repo: ${{ inputs.board-repo }}
           board-path: ${{ inputs.board-path }}
           ref: ${{ inputs.board-ref }}
-      # The pack stage exports the factory root as an OCI archive, which the
-      # docker driver can do only over the containerd image store; the hosted
-      # runners ship the classic store.
-      - name: The containerd image store
-        run: |
-          set -euo pipefail
-          config=/etc/docker/daemon.json
-          { sudo cat "$config" 2>/dev/null || echo '{}'; } | jq '.features["containerd-snapshotter"] = true' >"$RUNNER_TEMP/daemon.json"
-          sudo install -m 0644 "$RUNNER_TEMP/daemon.json" "$config"
-          sudo systemctl restart docker
-          [ "$(docker info -f '{{range .DriverStatus}}{{if eq (index . 0) "driver-type"}}{{index . 1}}{{end}}{{end}}')" = io.containerd.snapshotter.v1 ] ||
-            { echo "error: docker did not come back on the containerd image store" >&2; docker info >&2; exit 1; }
-      # The harness attaches its containers to the network named traefik.
-      - name: The container network the harness attaches to
-        run: docker network inspect traefik >/dev/null 2>&1 || docker network create --label ai-agent=true traefik
-      # The packaging tool images (src/boot/build-tools.ts, stages/boot/Dockerfile.fit) are
-      # linux/amd64 on every runner, so their packager identity is one image;
-      # on the arm64 runner they run under emulation. The root itself is
-      # composed and executed natively.
-      - name: Emulation for the linux/amd64 packaging tools
-        if: inputs.arch == 'arm64'
-        uses: docker/setup-qemu-action@v4
+      - uses: ./.github/actions/product-runner
         with:
-          platforms: linux/amd64
-      - name: Restore the archives
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            _out/cache/pool
-            _out/cache/debian
-          key: pool-${{ inputs.arch }}-${{ hashFiles('locks/*.lock', 'locks/pins/*.pin') }}
+          arch: ${{ inputs.arch }}
       - name: The release trust material
         env:
           VERITY_KEY: ${{ secrets.MICA_RELEASE_VERITY_KEY }}
-          VERITY_CERT: ${{ vars.MICA_VERITY_TRUST_CERT }}
           BOOT_KEY: ${{ secrets.MICA_RELEASE_BOOT_KEY }}
-          BOOT_CERT: ${{ vars.MICA_BOOT_TRUST_CERT }}
           UPDATES_KEY: ${{ secrets.MICA_RELEASE_UPDATES_KEY }}
-          UPDATES_PUBLIC: ${{ vars.MICA_UPDATES_PUBLIC_KEY }}
           MODULE_KEY: ${{ secrets.MICA_RELEASE_MODULE_KEY }}
+          VERITY_CERT: ${{ vars.MICA_VERITY_TRUST_CERT }}
+          BOOT_CERT: ${{ vars.MICA_BOOT_TRUST_CERT }}
+          UPDATES_PUBLIC: ${{ vars.MICA_UPDATES_PUBLIC_KEY }}
           MODULE_CERT: ${{ vars.MICA_MODULE_TRUST_CERT }}
-        run: |
-          set -euo pipefail
-          umask 077
-          # Under the git-ignored _out/, inside the checkout the build containers mount at its own path.
-          signing="$GITHUB_WORKSPACE/_out/release-signing"
-          mkdir -p "$signing/verity" "$signing/boot" "$signing/updates" "$signing/modules"
-          for pair in VERITY_KEY:verity/signer.key.pem VERITY_CERT:verity/signer.cert.pem BOOT_KEY:boot/signer.key.pem \
-              BOOT_CERT:boot/signer.cert.pem UPDATES_KEY:updates/signer.key.pem UPDATES_PUBLIC:updates/public.key \
-              MODULE_KEY:modules/signer.key.pem MODULE_CERT:modules/signer.cert.pem; do
-            name="${pair%%:*}"
-            [ -n "${!name}" ] || { echo "error: the release secret or variable for ${pair#*:} is not set" >&2; exit 1; }
-            printf '%s\n' "${!name}" >"$signing/${pair#*:}"
-          done
-          mkdir -p meta/modules && cp "$signing/modules/signer.cert.pem" meta/modules/signer.cert.pem
-          grades=""
-          for cert in verity boot; do
-            case "$(docker run --rm --label ai-agent=true --network none -v "$signing/$cert/signer.cert.pem:/cert.pem:ro" "$(bash bin/mica-tools from --ref mica-build-env:base)" \
-                openssl x509 -in /cert.pem -noout -subject -nameopt multiline | sed -n 's/^ *commonName *= *//p')" in
-              MICA-development-*) grades="$grades development" ;;
-              *) grades="$grades production" ;;
-            esac
-          done
-          case "$grades" in
-            " development development") printf 'DEVELOPMENT-GRADE\nDOMAINS=boot verity updates\n' >"$signing/GENERATED" ;;
-            " production production") ;;
-            *) echo "error: the verity and boot certificates are of different grades:$grades" >&2; exit 1 ;;
-          esac
-          echo "MICA_SIGNING_OUTPUT=$signing" >>"$GITHUB_ENV"
-          echo "MICA_VERITY_TRUST_CERT=$signing/verity/signer.cert.pem" >>"$GITHUB_ENV"
-          echo "MICA_BOOT_TRUST_CERT=$signing/boot/signer.cert.pem" >>"$GITHUB_ENV"
-      # The boards' packages of this architecture and the board's built components: the pool and the kernel and
-      # U-Boot this run built (the build-boards.yml artifacts), unpacked under _out/; a component the run reused is
-      # taken from the latest release by its digest (src/cli.ts board-pool --fetch).
-      - uses: actions/download-artifact@v8
+        run: bash bin/release-signing.sh private "$GITHUB_WORKSPACE/_out/release-signing"
+      - uses: ./.github/actions/product-board
         with:
-          pattern: '*-{pool-${{ inputs.arch }},kernel-${{ inputs.board }},uboot-${{ inputs.board }}}'
-          path: ${{ github.workspace }}/_out/ci/outputs
-          merge-multiple: true
-      - name: The boards' packages of this architecture, the board's bundle, and that it is a release target
-        env:
-          BUILT: ${{ inputs.built }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          # The pool artifact carries the boards' own packages; src/product/build.ts fetches the imported
-          # archives beside them and indexes the whole pool. BUILT may name every board's components (ci.yml
-          # builds all boards in one build-boards.yml run); only this board's are downloaded and expected.
-          expected=()
-          for c in ${BUILT}; do
-            case "${c}" in kernel-${{ inputs.board }}|uboot-${{ inputs.board }}) expected+=("${c}") ;; esac
-          done
-          bash bin/bun.sh src/cli.ts ci-outputs unpack "${GITHUB_WORKSPACE}/_out/ci/outputs" pool-${{ inputs.arch }} "${expected[@]}"
-          bash bin/bun.sh src/cli.ts board-pool --fetch "${{ inputs.board }}"
-          # The smoke holds its register to the engine's pins, read out of a pinned mica-podman archive
-          # (src/pool/podman-pool.ts); mica-podman builds none for some architectures (armhf), whose release
-          # takes the amd64 one for them alone, as ci.yml's product job does.
-          if ! awk -v a="${{ inputs.arch }}" '$1 == "package" && $2 == "mica-podman" && $3 == a { found = 1 } END { exit !found }' locks/mica-podman.lock; then
-            bash bin/bun.sh src/cli.ts pool fetch --arch amd64 --packages mica-podman
-          fi
-          grep -qx 'BOARD_RELEASE_TARGET=1' "_out/boards/${{ inputs.board }}/board.env" ||
-            { echo "error: board ${{ inputs.board }} is not a release target; a release of ${{ inputs.product }} is refused" >&2; exit 1; }
-          # A product a test channel alone carries (RELEASE=never, src/product/product.ts) is never released.
-          product="${{ inputs.product }}"
-          ! grep -qx 'RELEASE=never' "boards/${{ inputs.board }}/products/${product#*.}/product.env" ||
-            { echo "error: product ${{ inputs.product }} declares RELEASE=never (test channel only); its release is refused" >&2; exit 1; }
+          product: ${{ inputs.product }}
+          board: ${{ inputs.board }}
+          arch: ${{ inputs.arch }}
+          built: ${{ inputs.built }}
       # The secret a wifi product's factory access-point key is derived under (src/rootfs/build.ts), from the
       # MICA_AP_SECRETS line naming the product. A build without one takes the product's development secret,
       # which a push may and a release may not carry (src/release/scoped.ts publish refuses it); a release
@@ -327,24 +358,69 @@ jobs:
       # so a core release (release-core.yml) comes before a channel's first product release. Without release
       # history the build signs the pinned components as its own set.
       - name: The seed core set, the newest published one of the general channel
-        if: inputs.history == 'github'
+        if: inputs.history == 'github' && needs.bundle.outputs.split != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           bash bin/bun.sh src/cli.ts core-release seed "${{ inputs.arch }}" "$GITHUB_WORKSPACE/_out/seed-core-set"
           echo "MICA_SEED_CORE_SET=$GITHUB_WORKSPACE/_out/seed-core-set" >>"$GITHUB_ENV"
+      - uses: actions/download-artifact@v8
+        if: needs.bundle.outputs.split == 'true' && steps.inputs.outputs.skip != 'true'
+        with:
+          name: bundle-${{ inputs.product }}
+          path: ${{ github.workspace }}/_out/bundle-in
+      # The bundle's provenance against this repository, the release-product workflow and this run's commit:
+      # reported in the job summary, never enforced (step 2e enforces it). checkBundle, inside --assemble, is the
+      # gate before any key.
+      - name: The bundle's attestation
+        if: needs.bundle.outputs.split == 'true' && steps.inputs.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCT: ${{ inputs.product }}
+          ATTESTED: ${{ needs.bundle.outputs.attested }}
+        run: |
+          tar="_out/bundle-in/bundle-${PRODUCT}.tar"
+          sha256sum "$tar" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$ATTESTED" != true ]; then
+            echo "attestation: not attested (reported only)" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif gh attestation verify "$tar" --repo "$GITHUB_REPOSITORY" --signer-workflow micaoss/mica-build/.github/workflows/release-product.yml \
+              --source-digest "$GITHUB_SHA" >"$RUNNER_TEMP/attestation.log" 2>&1; then
+            echo "attestation: PASS (repository $GITHUB_REPOSITORY, workflow release-product.yml, commit $GITHUB_SHA)" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "attestation: MISMATCH (reported only)" | tee -a "$GITHUB_STEP_SUMMARY"
+            cat "$RUNNER_TEMP/attestation.log"
+          fi
+          exit 0
       - name: Build ${{ inputs.product }} as release ${{ inputs.tag }}
         if: steps.inputs.outputs.skip != 'true'
         env:
           TAG: ${{ inputs.tag }}
+          PRODUCT: ${{ inputs.product }}
+          SPLIT: ${{ needs.bundle.outputs.split }}
           # The build reads the earlier releases' locks to reuse a board's components (src/pool/registry.ts); the
           # token lifts the anonymous API limit every job on the runner's address shares.
           GITHUB_TOKEN: ${{ github.token }}
-        run: bash bin/bun.sh src/cli.ts product-build "${{ inputs.product }}" --release "${TAG##*.}" --generation "$GENERATION"
+        run: |
+          set -euo pipefail
+          if [ "$SPLIT" = true ]; then
+            mkdir -p _out/bundle
+            tar -C _out/bundle -xf "_out/bundle-in/bundle-${PRODUCT}.tar"
+            bash bin/bun.sh src/cli.ts product-build "${PRODUCT}" --generation "$GENERATION" --assemble "$GITHUB_WORKSPACE/_out/bundle/${PRODUCT}"
+          else
+            bash bin/bun.sh src/cli.ts product-build "${PRODUCT}" --release "${TAG##*.}" --generation "$GENERATION"
+          fi
       - name: Verify its image against the contract
         if: steps.inputs.outputs.skip != 'true'
         run: bash bin/bun.sh src/cli.ts product-build "${{ inputs.product }}" --verify
+      # The suites below build and sign further updates out of the pool (update-from-release.sh signs a core set one
+      # generation above the released one); assembly read none of it, and the bundle job fetched it, so it is
+      # fetched here, after the assembly, for them.
+      - name: The pool the suites build their updates from
+        if: needs.bundle.outputs.split == 'true' && steps.inputs.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash bin/bun.sh src/cli.ts pool fetch --arch "${{ inputs.arch }}"
       # THE ONE GATE THAT ASKS WHETHER THE THING STARTS. Everything above reads
       # the image; this boots it, reaches mica-runkit as PID 1 and requires the
       # guest's own pass marker: an image that refuses its own board at PID 1
@@ -462,6 +538,14 @@ jobs:
           path: _out/products/${{ inputs.product }}/apid-api/
           if-no-files-found: warn
           retention-days: 7
+      # The boot suites above sign the updates they apply with the release keys (the image trusts no other); after
+      # them nothing on this runner signs, so the private keys and the secrets leave its disk before the collection.
+      - name: The private keys and secrets off the runner's disk
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -f _out/release-signing/*/signer.key.pem _out/release-signing/ap-secret
+          rm -rf _out/release-signing/flash-inputs
       - name: Its release files and rows
         if: steps.inputs.outputs.skip != 'true'
         env:

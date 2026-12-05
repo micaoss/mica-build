@@ -547,6 +547,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.release-products-plan.outputs.matrix) }}
+    # The bundle job attests its bundle with the job's OIDC token (release-product.yml).
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/release-product.yml
     with:
       product: ${{ matrix.product }}

@@ -1,0 +1,57 @@
+# The boards' packages of this architecture and the board's bundle out of this run's built components, and that
+# the product is a release target: after product-runner and the trust material (the board fetch compares the
+# kernel's embedded certificates with MICA_VERITY_TRUST_CERT and MICA_BOOT_TRUST_CERT).
+name: product-board
+description: The board inputs of a release product
+inputs:
+  product:
+    required: true
+  board:
+    required: true
+  arch:
+    required: true
+  built:
+    description: the build-boards.yml `built` output of the caller
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    # The boards' packages of this architecture and the board's built components: the pool and the kernel and
+    # U-Boot this run built (the build-boards.yml artifacts), unpacked under _out/; a component the run reused is
+    # taken from the latest release by its digest (src/cli.ts board-pool --fetch).
+    - uses: actions/download-artifact@v8
+      with:
+        pattern: '*-{pool-${{ inputs.arch }},kernel-${{ inputs.board }},uboot-${{ inputs.board }}}'
+        path: ${{ github.workspace }}/_out/ci/outputs
+        merge-multiple: true
+    - name: The boards' packages of this architecture, the board's bundle, and that it is a release target
+      shell: bash
+      env:
+        BUILT: ${{ inputs.built }}
+        GH_TOKEN: ${{ github.token }}
+        BOARD: ${{ inputs.board }}
+        ARCH: ${{ inputs.arch }}
+        PRODUCT: ${{ inputs.product }}
+      run: |
+        set -euo pipefail
+        # The pool artifact carries the boards' own packages; src/product/build.ts fetches the imported
+        # archives beside them and indexes the whole pool. BUILT may name every board's components (ci.yml
+        # builds all boards in one build-boards.yml run); only this board's are downloaded and expected.
+        expected=()
+        for c in ${BUILT}; do
+          case "${c}" in "kernel-${BOARD}"|"uboot-${BOARD}") expected+=("${c}") ;; esac
+        done
+        bash bin/bun.sh src/cli.ts ci-outputs unpack "${GITHUB_WORKSPACE}/_out/ci/outputs" "pool-${ARCH}" "${expected[@]}"
+        bash bin/bun.sh src/cli.ts board-pool --fetch "${BOARD}"
+        # The smoke holds its register to the engine's pins, read out of a pinned mica-podman archive
+        # (src/pool/podman-pool.ts); mica-podman builds none for some architectures (armhf), whose release
+        # takes the amd64 one for them alone, as ci.yml's product job does.
+        if ! awk -v a="${ARCH}" '$1 == "package" && $2 == "mica-podman" && $3 == a { found = 1 } END { exit !found }' locks/mica-podman.lock; then
+          bash bin/bun.sh src/cli.ts pool fetch --arch amd64 --packages mica-podman
+        fi
+        grep -qx 'BOARD_RELEASE_TARGET=1' "_out/boards/${BOARD}/board.env" ||
+          { echo "error: board ${BOARD} is not a release target; a release of ${PRODUCT} is refused" >&2; exit 1; }
+        # A product a test channel alone carries (RELEASE=never, src/product/product.ts) is never released.
+        ! grep -qx 'RELEASE=never' "boards/${BOARD}/products/${PRODUCT#*.}/product.env" ||
+          { echo "error: product ${PRODUCT} declares RELEASE=never (test channel only); its release is refused" >&2; exit 1; }

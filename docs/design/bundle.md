@@ -26,7 +26,7 @@ component directories are the prepared directories of step 2b (`components <kind
 | `lifecycle/` | the pinned lifecycle executables; the boot image embeds `mica-runkit` | the lifecycle pool |
 | `root/` | the composed squashfs with its verity tree and geometry, its manifest and content digest | `components root --prepare` |
 | `rootfs-inputs.txt` | the root's inputs digest, which reuses a previous release's root | the compose |
-| `release-inputs/` | `rootfs-report.runtime.json` and the public metadata baked into the root (`meta/`), for a release's notes and gate | the compose |
+| `release-inputs/` | `rootfs-report.runtime.json`, the composition record `rootfs-packages.txt` (its access-point secret grade, never the secret) and the public metadata baked into the root (`meta/`), for a release's notes, gate and collection | the compose |
 | `core-set/` | the pool's core components to be signed; or `seed/`: the published, already signed set a release seeds with | `components core-set --prepare`, MICA_SEED_CORE_SET |
 | `kernel/` | `modules.tar` (unsigned), the radio firmware with regdb, `config`, `trusted-keys.pem`, and `input/`: the kernel image, `cmdline`, `os-release`, `kernel.release`, `mica-runkit`, the FIT inputs | `components kernel --prepare` |
 | `firmware/` | a FIT board's loader, or nothing but the record's parameters (a UEFI board's systemd-boot is signed at assembly) | `components firmware --prepare` |
@@ -130,11 +130,34 @@ re-checks each scheme and names any that is not.
 
 - **The access-point secret.** The compose writes a wifi product's AP secret into its root (MICA_AP_SECRET_FILE).
   A bundle of such a product is therefore secret material, and its record says so (`secretMaterial: true`); it is
-  never a public artifact. Step 2d chooses where the compose of a wifi product runs: either its bundle job holds the
-  AP secret and the bundle moves only as a private artifact, or the compose of a wifi product moves to the assemble
-  job, so the bundle job holds no secret. qemu-armhf has no wifi, so the pilot is not blocked.
+  never a public artifact. Step 2d composes a wifi product in the assemble job (section 7). The secret is also
+  readable from the root of a published wifi image; where it lives is mica-core's question, and once the root
+  carries none, wifi products take the split like any other.
 - **The spec's home.** mica-build-tools/docs/spec owns specifications. This document moves there after step 2c
   proves it, through that lane; it stays here until then.
 - **Board bundles (r3-M).** In r3-M the board repository builds `kernel/`, `loader/` and the board package, and
   mica-build composes the root. The bundle above is the whole product's; the board's part of it is the board
-  bundle `_out/boards/<board>` already is (boards/README.md), and its attestation is step 2d's.
+  bundle `_out/boards/<board>` already is (boards/README.md); its attestation comes with the board repositories.
+
+## 7. In CI (step 2d)
+
+`.github/workflows/release-product.yml`, which ci.yml (release-products) and release.yml (product) both call, runs
+two jobs:
+
+- **bundle**, with no secret: the public certificates and `updates/public.key` from the repository variables
+  (`bin/release-signing.sh public`), `product-build <p> --release <stamp> --bundle`, the bundle as a tar (sorted,
+  mtime 0, owner 0), its provenance attested with the job's OIDC token (actions/attest-build-provenance, pinned),
+  and the tar uploaded as the artifact `bundle-<p>`. A context without the token is "not attested"; the job goes on.
+- **assemble**, the one job given the release keys (`bin/release-signing.sh private`): the attestation checked
+  with `gh attestation verify` against this repository, release-product.yml and the run's commit, reported in the
+  job summary and never enforced (step 2e enforces it); `product-build <p> --generation <g> --assemble`;
+  `--verify`; the boot suites, which sign the updates they apply with the release keys; then the private keys and
+  secrets are removed from the runner's disk before the release files are collected.
+
+A product with the wifi feature skips the bundle job's build: the assemble job builds it in one call (the plain
+call: bundle then assemble), with its AP secret. The previous root, the generation, the plan and the release gate
+are assembly's; the seed core set is put into the bundle.
+
+A release's runtime report (`release/rootfs-report.runtime.json`) records the compose's work tree with its mtimes,
+so two composes of one tree differ in it and in the release files that embed its digest (`manifest.json`,
+`provenance.json`, `SHA256SUMS`). Everything else of a product is the same bytes split or not.

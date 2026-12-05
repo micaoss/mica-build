@@ -425,7 +425,12 @@ export async function build(o: Options): Promise<void> {
         '--build-context', `fit-tools=${join(out, 'fit-tools')}`, ...imageContexts(base), '-f', join(REPO_ROOT, 'stages/boot/Dockerfile.fit'), join(REPO_ROOT, 'stages/boot')], { stdout: 'inherit', stderr: 'inherit' })
       if (r.exitCode !== 0) fail('', r.exitCode)
     }
-    else { buildTools(efiTarget(p.arch)) }
+    else {
+      // Its loader archive, pinned and checked by its digest: already in the pool the bundle fetched, and fetched
+      // here for an assembly on its own, which holds the image it builds to the bundle's record.
+      say(await fetchPool(p.arch, ['mica-systemd-boot'], false))
+      buildTools(efiTarget(p.arch))
+    }
     return packagerInputs(backend.packager(facts))
   }
 
@@ -456,6 +461,9 @@ export async function build(o: Options): Promise<void> {
     // The release's inputs out of the composition: its runtime report and the public metadata baked into the root.
     mkdirSync(join(bundleDir, 'release-inputs'))
     copyFileSync(join(out, 'build/rootfs-report.runtime.json'), join(bundleDir, 'release-inputs/rootfs-report.runtime.json'))
+    // The composition record, which a release's collection reads for the root's access-point secret grade
+    // (src/release/scoped.ts): the grade, never the secret.
+    copyFileSync(join(out, 'build/rootfs-packages.txt'), join(bundleDir, 'release-inputs/rootfs-packages.txt'))
     cpSync(join(out, 'build/compose/meta-public/usr/share/mica/meta'), join(bundleDir, 'release-inputs/meta'), { recursive: true })
     // THE SEED CORE SET, the device's first: the published set handed in, held to this product's features on the root
     // prepared here (its level and provides), or the pool's core components, prepared, as one set of the general channel.
@@ -501,6 +509,11 @@ export async function build(o: Options): Promise<void> {
   cli(['components', 'root', '--sign', '--input', join(bundleDir, 'root'), '--out', join(out, 'root'),
     '--content-key', join(signing, 'verity/signer.key.pem'), '--content-cert', join(signing, 'verity/signer.cert.pem')])
   copyFileSync(join(bundleDir, 'rootfs-inputs.txt'), join(out, 'rootfs-inputs.txt'))
+  // Assembly on its own has no compose beside it: the composition record goes where the compose leaves it.
+  if (split?.step === 'assemble') {
+    mkdirSync(join(out, 'build'), { recursive: true })
+    copyFileSync(join(bundleDir, 'release-inputs/rootfs-packages.txt'), join(out, 'build/rootfs-packages.txt'))
+  }
   if (previousDir !== '') say(reuseRoot(out, previousDir, publicKey))
   cli(['components', 'kernel', '--sign', '--input', join(bundleDir, 'kernel'), '--out', join(out, 'kernel'),
     '--content-key', join(signing, 'verity/signer.key.pem'), '--content-cert', join(signing, 'verity/signer.cert.pem'),
