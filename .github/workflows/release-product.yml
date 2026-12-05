@@ -80,6 +80,10 @@ on:
         description: the commit or tag of board-repo
         type: string
         default: ""
+      compare:
+        description: also build the product in one job with today's single call, and diff the two products' file digests (the 2d proof; a probe only)
+        type: boolean
+        default: false
     secrets:
       MICA_RELEASE_VERITY_KEY:
         required: true
@@ -210,6 +214,14 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           overwrite: true
+      - uses: actions/upload-artifact@v7
+        if: inputs.compare
+        with:
+          name: diag-bundle-${{ inputs.product }}
+          path: |
+            _out/products/${{ inputs.product }}/build/rootfs-content.tsv
+          if-no-files-found: warn
+          retention-days: 3
   # The one job with the release keys: the bundle assembled and signed (or, for a wifi product, built in one call),
   # verified, booted and collected.
   assemble:
@@ -421,6 +433,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash bin/bun.sh src/cli.ts pool fetch --arch "${{ inputs.arch }}"
+      - name: The product's file digests (the compare proof)
+        if: inputs.compare && steps.inputs.outputs.skip != 'true'
+        run: bash bin/product-digests.sh "${{ inputs.product }}" >"_out/digests-split-${{ inputs.product }}.txt"
+      - uses: actions/upload-artifact@v7
+        if: inputs.compare && steps.inputs.outputs.skip != 'true'
+        with:
+          name: digests-split-${{ inputs.product }}
+          path: _out/digests-split-${{ inputs.product }}.txt
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: inputs.compare
+        with:
+          name: diag-split-${{ inputs.product }}
+          path: |
+            _out/products/${{ inputs.product }}/image/esp.img
+          if-no-files-found: warn
+          retention-days: 3
       # THE ONE GATE THAT ASKS WHETHER THE THING STARTS. Everything above reads
       # the image; this boots it, reaches mica-runkit as PID 1 and requires the
       # guest's own pass marker: an image that refuses its own board at PID 1
@@ -558,3 +588,208 @@ jobs:
           path: _out/release/
           if-no-files-found: error
           retention-days: 1
+
+  # THE COMPARE PROOF (a probe only): the product in one job with today's single call, at the same tag, its file
+  # digests diffed with the assemble job's.
+  single:
+    if: inputs.compare
+    permissions:
+      contents: read
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - name: The caller's inputs
+        if: inputs.board-repo != ''
+        env:
+          ENGINE_REF: ${{ inputs.engine-ref }}
+          BOARD_REF: ${{ inputs.board-ref }}
+        run: |
+          [ -n "${ENGINE_REF}" ] || { echo "error: a board repository names the engine-ref it runs" >&2; exit 1; }
+          [ -n "${BOARD_REF}" ] || { echo "error: a board repository names the board-ref it builds" >&2; exit 1; }
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.board-repo != '' && 'micaoss/mica-build' || github.repository }}
+          ref: ${{ inputs.board-repo != '' && inputs.engine-ref || '' }}
+      - uses: ./.github/actions/board-source
+        if: inputs.board-repo != ''
+        with:
+          board-repo: ${{ inputs.board-repo }}
+          board-path: ${{ inputs.board-path }}
+          ref: ${{ inputs.board-ref }}
+      - uses: ./.github/actions/product-runner
+        with:
+          arch: ${{ inputs.arch }}
+      - name: The release trust material
+        env:
+          VERITY_KEY: ${{ secrets.MICA_RELEASE_VERITY_KEY }}
+          BOOT_KEY: ${{ secrets.MICA_RELEASE_BOOT_KEY }}
+          UPDATES_KEY: ${{ secrets.MICA_RELEASE_UPDATES_KEY }}
+          MODULE_KEY: ${{ secrets.MICA_RELEASE_MODULE_KEY }}
+          VERITY_CERT: ${{ vars.MICA_VERITY_TRUST_CERT }}
+          BOOT_CERT: ${{ vars.MICA_BOOT_TRUST_CERT }}
+          UPDATES_PUBLIC: ${{ vars.MICA_UPDATES_PUBLIC_KEY }}
+          MODULE_CERT: ${{ vars.MICA_MODULE_TRUST_CERT }}
+        run: bash bin/release-signing.sh private "$GITHUB_WORKSPACE/_out/release-signing"
+      - uses: ./.github/actions/product-board
+        with:
+          product: ${{ inputs.product }}
+          board: ${{ inputs.board }}
+          arch: ${{ inputs.arch }}
+          built: ${{ inputs.built }}
+      # The secret a wifi product's factory access-point key is derived under (src/rootfs/build.ts), from the
+      # MICA_AP_SECRETS line naming the product. A build without one takes the product's development secret,
+      # which a push may and a release may not carry (src/release/scoped.ts publish refuses it); a release
+      # stops here rather than after its build.
+      - name: The access-point secret of ${{ inputs.product }}
+        env:
+          AP_SECRETS: ${{ secrets.MICA_AP_SECRETS }}
+          PRODUCT: ${{ inputs.product }}
+        run: |
+          set -euo pipefail
+          umask 077
+          secret="$(printf '%s\n' "${AP_SECRETS}" | awk -v p="${PRODUCT}" '$1 == p { print $2 }')"
+          if [ -n "${secret}" ]; then
+            mkdir -p "$GITHUB_WORKSPACE/_out/release-signing"
+            printf '%s' "${secret}" | base64 -d >"$GITHUB_WORKSPACE/_out/release-signing/ap-secret"
+            echo "MICA_AP_SECRET_FILE=$GITHUB_WORKSPACE/_out/release-signing/ap-secret" >>"$GITHUB_ENV"
+          elif ${{ inputs.upload }}; then
+            features="$(bash bin/bun.sh src/cli.ts product "${PRODUCT}" | sed -n 's/^FEATURES="\(.*\)"$/\1/p')"
+            case " ${features} " in
+              *" wifi "*) echo "error: MICA_AP_SECRETS names no ${PRODUCT}; a released wifi product carries its product secret, the one its labels are derived under" >&2; exit 1 ;;
+            esac
+          fi
+      # The local build inputs of a ubi board's flash (flash.tsv input:<VARIABLE>:<sha256>, src/image/flash-image.ts),
+      # each from the MICA_FLASH_INPUTS line naming its variable. One it does not name stays unset (the next step);
+      # flash.tsv's sha256 holds the bytes either way. A secret holds 48 KB at most, so a larger input does not
+      # travel this way.
+      - name: The local build inputs of ${{ inputs.board }}'s flash
+        env:
+          FLASH_INPUTS: ${{ secrets.MICA_FLASH_INPUTS }}
+          BOARD: ${{ inputs.board }}
+        run: |
+          set -euo pipefail
+          umask 077
+          layout="_out/boards/${BOARD}/flash.tsv"
+          [ -f "${layout}" ] || exit 0
+          for variable in $(awk -F '\t' '$1 == "mtd" && $3 == "fixed" && $6 ~ /^input:/ { split($6, s, ":"); print s[2] }' "${layout}"); do
+            data="$(printf '%s\n' "${FLASH_INPUTS}" | awk -v v="${variable}" '$1 == v { print $2 }')"
+            [ -n "${data}" ] || continue
+            mkdir -p "$GITHUB_WORKSPACE/_out/release-signing/flash-inputs"
+            printf '%s' "${data}" | base64 -d >"$GITHUB_WORKSPACE/_out/release-signing/flash-inputs/${variable}"
+            echo "${variable}=$GITHUB_WORKSPACE/_out/release-signing/flash-inputs/${variable}" >>"$GITHUB_ENV"
+          done
+      # A flash whose local build input is still absent has no image to build: a release stops here, and any other
+      # run skips the product's build and every step after it that reads its image, with a notice in the job
+      # summary. A local product-build refuses the image instead (src/image/flash-image.ts).
+      - name: Whether ${{ inputs.board }}'s flash has its local build inputs
+        id: inputs
+        env:
+          PRODUCT: ${{ inputs.product }}
+        run: |
+          set -euo pipefail
+          absent="$(bash bin/bun.sh src/cli.ts flash-inputs "${{ inputs.board }}")"
+          [ -n "${absent}" ] || exit 0
+          if ${{ inputs.upload }}; then
+            echo "error: ${PRODUCT}'s flash names the local build input(s) ${absent//$'\n'/ }, which MICA_FLASH_INPUTS does not carry; a release carries its whole flash" >&2
+            exit 1
+          fi
+          for variable in ${absent}; do
+            echo "skipped: input ${variable} absent (${PRODUCT}'s flash image)" >>"$GITHUB_STEP_SUMMARY"
+            echo "::notice::skipped: input ${variable} absent (${PRODUCT}'s flash image)"
+          done
+          echo "skip=true" >>"$GITHUB_OUTPUT"
+      # This job plans again, so it reads the same generation floor as the caller's plan job; a floor set for one
+      # and not the other would make the two plans disagree silently, and the guard below makes that
+      # loud: the caller passes the generation it planned, and a build never runs at another one.
+      - name: The plan line of ${{ inputs.product }} in ${{ inputs.tag }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HISTORY: ${{ inputs.history }}
+          TAG: ${{ inputs.tag }}
+          PRODUCT: ${{ inputs.product }}
+          PLANNED: ${{ inputs.generation }}
+          MICA_RELEASE_GENERATIONS: ${{ vars.MICA_RELEASE_GENERATIONS }}
+        run: |
+          set -euo pipefail
+          mkdir -p _out/plan
+          case "$HISTORY" in
+            github) ;;
+            none) mkdir -p _out/no-history; export MICA_RELEASE_HISTORY="$PWD/_out/no-history" ;;
+            *) echo "error: history must be github or none, not $HISTORY" >&2; exit 1 ;;
+          esac
+          bash bin/bun.sh src/cli.ts scoped-release plan "$TAG" | awk -F'\t' -v p="$PRODUCT" '$1 == p' >_out/plan/plan.tsv
+          [ -s _out/plan/plan.tsv ] || { echo "error: the plan of $TAG names no $PRODUCT" >&2; exit 1; }
+          cat _out/plan/plan.tsv
+          generation="$(cut -f3 _out/plan/plan.tsv)"
+          [ -z "$PLANNED" ] || [ "$generation" = "$PLANNED" ] ||
+            { echo "error: this job plans $PRODUCT at generation $generation and its caller planned $PLANNED" >&2; exit 1; }
+          echo "GENERATION=$generation" >>"$GITHUB_ENV"
+      # The previous release's root, which the build ships in place of its own when their rootfs inputs digests
+      # match (src/product/build.ts reuseRoot); a plan that names no previous digest leaves the directory empty.
+      - name: The previous release's root of ${{ inputs.product }}
+        if: steps.inputs.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash bin/bun.sh src/cli.ts scoped-release previous-root "${{ inputs.product }}" _out/plan/plan.tsv "$GITHUB_WORKSPACE/_out/previous-root"
+          echo "MICA_PREVIOUS_ROOT=$GITHUB_WORKSPACE/_out/previous-root" >>"$GITHUB_ENV"
+      # A released image carries the published core set of the general channel as its seed (src/release/core.ts),
+      # so a core release (release-core.yml) comes before a channel's first product release. Without release
+      # history the build signs the pinned components as its own set.
+      - name: The seed core set, the newest published one of the general channel
+        if: inputs.history == 'github'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash bin/bun.sh src/cli.ts core-release seed "${{ inputs.arch }}" "$GITHUB_WORKSPACE/_out/seed-core-set"
+          echo "MICA_SEED_CORE_SET=$GITHUB_WORKSPACE/_out/seed-core-set" >>"$GITHUB_ENV"
+      - name: Build ${{ inputs.product }} as release ${{ inputs.tag }} in one call
+        if: steps.inputs.outputs.skip != 'true'
+        env:
+          TAG: ${{ inputs.tag }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash bin/bun.sh src/cli.ts product-build "${{ inputs.product }}" --release "${TAG##*.}" --generation "$GENERATION"
+      - name: The product's file digests
+        if: steps.inputs.outputs.skip != 'true'
+        run: |
+          bash bin/product-digests.sh "${{ inputs.product }}" >"_out/digests-single-${{ inputs.product }}.txt"
+          rm -f _out/release-signing/*/signer.key.pem _out/release-signing/ap-secret
+      - uses: actions/upload-artifact@v7
+        if: steps.inputs.outputs.skip != 'true'
+        with:
+          name: digests-single-${{ inputs.product }}
+          path: _out/digests-single-${{ inputs.product }}.txt
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: inputs.compare
+        with:
+          name: diag-single-${{ inputs.product }}
+          path: |
+            _out/products/${{ inputs.product }}/build/rootfs-content.tsv
+            _out/products/${{ inputs.product }}/image/esp.img
+          if-no-files-found: warn
+          retention-days: 3
+  compare:
+    if: inputs.compare
+    needs: [assemble, single]
+    permissions:
+      contents: read
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digests-*-${{ inputs.product }}
+          path: digests
+          merge-multiple: true
+      - name: The split product is the single call's, file for file
+        env:
+          PRODUCT: ${{ inputs.product }}
+        run: |
+          set -euo pipefail
+          if diff "digests/digests-single-${PRODUCT}.txt" "digests/digests-split-${PRODUCT}.txt"; then
+            echo "SAME: ${PRODUCT}, $(wc -l <"digests/digests-split-${PRODUCT}.txt") files" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "DIFFER: ${PRODUCT}" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1
+          fi

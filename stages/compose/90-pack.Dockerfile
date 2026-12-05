@@ -545,6 +545,7 @@ COPY --from=factory-checked /out/rootfs-verity.env /
 COPY --from=factory-checked /out/rootfs-report.txt /
 COPY --from=factory-checked /out/rootfs-report.runtime.json /
 COPY --from=factory-checked /out/rootfs-content.sha256 /
+COPY --from=factory-checked /out/rootfs-content.tsv /
 # What the selection left behind and why (compose.ts). It leaves the container
 # because a count in a build log is read once and a file can be diffed.
 COPY --from=factory-checked /out/rootfs-report.runtime.json.drops.tsv /

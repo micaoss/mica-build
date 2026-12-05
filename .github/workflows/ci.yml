@@ -49,6 +49,15 @@ on:
   schedule:
     - cron: '17 3 */3 * *'
   workflow_dispatch:
+    inputs:
+      compare:
+        description: the 2d compare proof (release-product.yml)
+        type: boolean
+        default: false
+      diag:
+        description: skip the probe suites (a diagnostic compare)
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
@@ -558,10 +567,11 @@ jobs:
       board: ${{ matrix.board }}
       arch: ${{ matrix.arch }}
       runner: ${{ matrix.runner }}
+      compare: ${{ inputs.compare == true && contains(fromJSON('["uefi-x64.full", "mini-x64.basic"]'), matrix.product) }}
       tag: ${{ matrix.product }}.20000101-0000
       history: none
       upload: false
-      probe: ${{ github.event_name != 'push' || needs.scope.outputs.pin-move == 'true' }}
+      probe: ${{ (github.event_name != 'push' || needs.scope.outputs.pin-move == 'true') && inputs.diag != true }}
       built: ${{ needs.boards-build.outputs.built }}
     secrets:
       MICA_RELEASE_VERITY_KEY: ${{ secrets.MICA_RELEASE_VERITY_KEY }}
