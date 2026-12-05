@@ -1,0 +1,39 @@
+#!/sbin/openrc-run
+# The ssd202d's radio module (EFR32MG21 on the fuart) reset into its application before cpcd opens ttyS1: the
+# boot-select line (gpio-msc313 line 11, radio-boot-select) driven high, the reset line (line 10, radio-reset,
+# active low) low for 100 ms, then high, then 300 ms for the module to start. Through the sysfs GPIO interface (the
+# root carries no gpioset); the chip's base is read by its label, as boards/ssd202d/README.md describes. Once, at
+# boot; both lines stay driven high after it, so the module runs its application.
+
+description="Reset the radio module into its application"
+
+depend() {
+    before mica-cpcd
+}
+
+line() { # <offset>: the sysfs number of a gpio-msc313 line, exported
+    local label chip base n
+    for label in /sys/class/gpio/gpiochip*/label; do
+        [ -r "$label" ] && [ "$(cat "$label")" = gpio-msc313 ] && chip=${label%/label}
+    done
+    [ -n "$chip" ] || return 1
+    base=$(cat "$chip/base") || return 1
+    n=$((base + $1))
+    [ -d /sys/class/gpio/gpio$n ] || echo "$n" > /sys/class/gpio/export || return 1
+    echo "$n"
+}
+
+start() {
+    local reset boot
+    if ! reset=$(line 10) || ! boot=$(line 11); then
+        einfo "No gpio-msc313 radio lines: the radio module is not reset"
+        return 0
+    fi
+    ebegin "Resetting the radio module into its application"
+    echo high > /sys/class/gpio/gpio$boot/direction &&
+        echo low > /sys/class/gpio/gpio$reset/direction &&
+        sleep 0.1 &&
+        echo 1 > /sys/class/gpio/gpio$reset/value &&
+        sleep 0.3
+    eend $?
+}

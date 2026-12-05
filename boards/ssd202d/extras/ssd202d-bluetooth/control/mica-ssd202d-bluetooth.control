@@ -6,9 +6,12 @@ Maintainer: mica build <mica@example.invalid>
 Section: admin
 Priority: optional
 Depends: mica-bluetooth, openrc
-Description: Bluetooth through the ssd202d's radio module
- mica-bt (mica-bluetooth's HCI attach) in the default runlevel, as that package
- leaves it to the product. No /etc/mica/bt.conf yet: the EFR32MG21 on the fuart
- runs a multiprotocol CPC firmware whose HCI reaches the host only through
- cpcd and cpc-hci-bridge, so mica-bt attaches nothing and /dev/ttyS1 stays
- free for the user's own cpcd until those ship with this package.
+Description: Bluetooth through the ssd202d's radio module, over the user's CPC chain
+ The EFR32MG21 on the fuart (/dev/ttyS1) runs a multiprotocol CPC RCP, whose
+ BLE reaches the host through cpcd and cpc-hci-bridge. Those come from the
+ user's radio bundle at /srv/radio, not from this package. In the default
+ runlevel: mica-ssd202d-radio-reset (the module reset into its application),
+ mica-cpcd and mica-cpc-hci-bridge (the bundle's binaries with this board's
+ /etc/mica/cpcd.conf), and mica-bt, which attaches the bridge's pty as
+ /etc/mica/bt.conf names it. Without the bundle each starts nothing and
+ bluetoothd runs with no adapter.

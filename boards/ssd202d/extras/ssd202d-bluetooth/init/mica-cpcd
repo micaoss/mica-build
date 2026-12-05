@@ -1,0 +1,35 @@
+#!/sbin/openrc-run
+# cpcd, the user's (RADIO_DIR/bin/cpcd, /usr/lib/mica/ssd202d/radio.sh), on the radio module's UART with this board's
+# settings (/etc/mica/cpcd.conf: /dev/ttyS1, 576000 baud, RTS/CTS, no encryption, cpcd's own reset pins off). The
+# user's zigbeed and otbr-agent and the Bluetooth bridge reach it as the CPC instance cpcd_0. Without the bundle it
+# starts nothing and says so: Bluetooth then has no adapter, and ttyS1 stays untouched.
+
+description="Silicon Labs CPC daemon from the user's radio bundle"
+PIDFILE=/run/mica-cpcd.pid
+
+depend() {
+    need mica-mounts
+    after mica-ssd202d-radio-reset
+    use logger
+}
+
+start() {
+    . /usr/lib/mica/ssd202d/radio.sh
+    if ! radio_has cpcd; then
+        einfo "No radio bundle at $RADIO_DIR (bin/cpcd): CPC and Bluetooth stay off"
+        return 0
+    fi
+    radio_cmd cpcd
+    ebegin "Starting cpcd from $RADIO_DIR"
+    # shellcheck disable=SC2086 # radio_pre is a word list of fixed paths
+    start-stop-daemon --start --background --make-pidfile --pidfile "$PIDFILE" \
+        --env LD_LIBRARY_PATH="$RADIO_DIR/lib" --exec "$radio_exec" -- $radio_pre -c /etc/mica/cpcd.conf
+    eend $?
+}
+
+stop() {
+    [ -e "$PIDFILE" ] || return 0
+    ebegin "Stopping cpcd"
+    start-stop-daemon --stop --quiet --pidfile "$PIDFILE"
+    eend 0
+}

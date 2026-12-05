@@ -1,0 +1,50 @@
+#!/sbin/openrc-run
+# cpc-hci-bridge, the user's (RADIO_DIR/bin/cpc-hci-bridge, /usr/lib/mica/ssd202d/radio.sh): the radio module's BLE
+# endpoint through cpcd as a pty, which the bridge links as pts_hci in its working directory, /run/mica/cpc-hci/.
+# /etc/mica/bt.conf names that link, so mica-bt (after this service) attaches it as hci0. The start waits for the
+# link: cpcd reaches the module some seconds after its own start, and the bridge needs it. Without the bundle, or
+# without cpcd, it starts nothing.
+
+description="CPC to HCI bridge from the user's radio bundle"
+PIDFILE=/run/mica-cpc-hci-bridge.pid
+LINK=/run/mica/cpc-hci/pts_hci
+WAIT=30
+
+depend() {
+    need mica-mounts
+    after mica-cpcd
+    before mica-bt
+    use logger
+}
+
+start() {
+    . /usr/lib/mica/ssd202d/radio.sh
+    if ! radio_has cpc-hci-bridge || [ ! -e /run/mica-cpcd.pid ]; then
+        einfo "No radio bundle or no cpcd: no Bluetooth bridge"
+        return 0
+    fi
+    radio_cmd cpc-hci-bridge
+    mkdir -p "${LINK%/*}" && rm -f "$LINK"
+    ebegin "Starting the CPC to HCI bridge from $RADIO_DIR"
+    local n=0
+    while [ "$n" -lt "$WAIT" ]; do
+        # The bridge exits when cpcd does not answer yet; it is started again until its link appears.
+        if ! { [ -e "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }; then
+            # shellcheck disable=SC2086 # radio_pre is a word list of fixed paths
+            start-stop-daemon --start --background --make-pidfile --pidfile "$PIDFILE" --chdir "${LINK%/*}" \
+                --env LD_LIBRARY_PATH="$RADIO_DIR/lib" --exec "$radio_exec" -- $radio_pre cpcd_0
+        fi
+        [ -e "$LINK" ] && { eend 0; return 0; }
+        sleep 1
+        n=$((n + 1))
+    done
+    eend 1 "no $LINK after ${WAIT} s"
+}
+
+stop() {
+    [ -e "$PIDFILE" ] || return 0
+    ebegin "Stopping the CPC to HCI bridge"
+    start-stop-daemon --stop --quiet --pidfile "$PIDFILE"
+    rm -f "$LINK"
+    eend 0
+}

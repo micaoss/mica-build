@@ -1,3 +1,3 @@
-# The transport package the bluetooth radio needs on this board: the radio module's attach (mica-bt in the default
-# runlevel; its CPC link comes later, boards/ssd202d/README.md).
+# The transport package the bluetooth radio needs on this board: the radio module's reset and the user's CPC chain
+# in order, then mica-bt on the bridge's pty (boards/ssd202d/README.md, "System Bluetooth").
 mica-ssd202d-bluetooth

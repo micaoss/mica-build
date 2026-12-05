@@ -74,19 +74,37 @@ iptables' nft backend; the legacy iptables tables are off).
 ### System Bluetooth
 
 `ssd202d.basic` has the `bluetooth` feature: OpenRC takes `mica-bluetooth-mini` (bluez without udev), and
-`bluetoothd` runs from boot. The board's package `mica-ssd202d-bluetooth` (`extras/ssd202d-bluetooth`) puts
-`mica-bt` in the default runlevel but carries no `/etc/mica/bt.conf` yet, so `mica-bt` attaches nothing:
-`bluetoothd` runs with no adapter and ttyS1 stays free for the user's own `cpcd`.
+`bluetoothd` runs from boot. The CPC firmware does not present a plain H:4 HCI on the UART (`btattach` straight on
+ttyS1 does not work with it): its BLE reaches the host as `cpcd` -> `cpc-hci-bridge` -> a pty -> `btattach -B <pty>
+-P h4` -> `hci0` -> `bluetoothd`, beside the user's `zigbeed` (CPC instance 1) and `otbr-agent` (instance 2) on the
+same `cpcd`.
 
-The CPC firmware does not present a plain H:4 HCI on the UART: `btattach` straight on ttyS1 does not work with it.
-Its BLE reaches the host as `cpcd` -> `cpc-hci-bridge` -> a pty -> `btattach -B <pty> -P h4` -> `hci0` ->
-`bluetoothd`, beside the user's `zigbeed` (CPC instance 1) and `otbr-agent` (instance 2) on the same `cpcd`. System
-Bluetooth on this board waits for the next step, which ships `cpcd` and `cpc-hci-bridge` as this board's packages
-and names the bridge's pty in `bt.conf` (docs/plan/20261204-0400-ssd202d-bluetooth.md). Until then, a user stack
-attaches the bridge's pty by hand (`/sys/class/rfkill/rfkill*/soft` holds a soft block):
+`cpcd`, `libcpc` and `cpc-hci-bridge` are under Silicon Labs' licence and ship in no image of ours: they come from
+the user's radio bundle at `/srv/radio` (on DATA). The bundle's contract (`/usr/lib/mica/ssd202d/radio.sh`):
+
+| Path | What |
+|---|---|
+| `/srv/radio/bin/cpcd`, `/srv/radio/bin/cpc-hci-bridge` | executables |
+| `/srv/radio/lib/` | their libraries (`libcpc.so.*`), on `LD_LIBRARY_PATH` |
+| `/srv/radio/lib/ld-musl-armhf.so.1` | optional: for a bundle built against musl, the binaries run through it (this root's libc is glibc) |
+
+The board's package `mica-ssd202d-bluetooth` (`extras/ssd202d-bluetooth`) runs that chain in its own order, all in
+the default runlevel:
+
+1. `mica-ssd202d-radio-reset`: boot-select high, reset low for 100 ms, then high, then 300 ms (the lines below).
+2. `mica-cpcd`: the bundle's `cpcd` with this board's `/etc/mica/cpcd.conf` (`/dev/ttyS1`, 576000, RTS/CTS,
+   encryption off, cpcd's own reset pins off); the bundle's own `cpcd.conf` is not read.
+3. `mica-cpc-hci-bridge`: the bundle's bridge in `/run/mica/cpc-hci/`, where it links its pty as `pts_hci`; the
+   start waits up to 30 s for the link.
+4. `mica-bt`: attaches `/run/mica/cpc-hci/pts_hci` (`/etc/mica/bt.conf`), and `bluetoothd` takes `hci0`.
+
+The user's own `zigbeed` and `otbr-agent` connect to `cpcd_0` after `mica-cpcd`; the user's own `cpcd` must not run
+beside it (two daemons on ttyS1 break both). Without the bundle `mica-cpcd` and the bridge start nothing and say so,
+`mica-bt` finds no pty, and `bluetoothd` runs with no adapter. By hand (`/sys/class/rfkill/rfkill*/soft` holds a soft
+block):
 
 ```sh
-btattach -B <the bridge's pty> -P h4 &
+rc-service mica-cpc-hci-bridge status
 bluetoothctl show                             # hci0
 ```
 
