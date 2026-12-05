@@ -374,6 +374,13 @@
       ],
       "runtime_links": []
     },
+    "mica-ssd202d-bluetooth": {
+      "roots": [
+        {"paths": ["/usr/share/doc/*/copyright"], "kind": "resource", "reason": "the package's licence", "packages": ["mica-ssd202d-bluetooth"]},
+        {"paths": ["/etc/runlevels/*/*"], "kind": "resource", "reason": "mica-bt's default-runlevel link", "packages": ["mica-ssd202d-bluetooth"], "when": "openrc"}
+      ],
+      "runtime_links": []
+    },
     "mica-s905x5m-bluetooth": {
       "roots": [
         {"paths": ["/usr/sbin/skw_vhci_bridge"], "kind": "executable", "reason": "board Bluetooth VHCI bridge", "packages": ["mica-s905x5m-bluetooth"]},

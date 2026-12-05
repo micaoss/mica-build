@@ -48,11 +48,15 @@ U-Boot (the `ssd202d-uboot-tools` row, mica-uboot's mirror `u-boot/v2026.07`). T
 
 ## The radio module
 
-The EFR32MG21 (a Tuya ZS3L module) sits on the fuart, `/dev/ttyS1` (`root:dialout 0660`, mdev), 460800 baud with
-RTS/CTS, without DMA (the device tree's `&fuart`; the console is `pm_uart`, `ttyS0`). Its firmware is the
-user's own, and nothing in the image talks to it: no unit attaches the UART, so it is a plain tty for whatever
-stack runs on it. Two SoC lines drive it, left to userspace: nothing in the device tree claims them, and it
-names them (`gpio-line-names`) on the `gpio-msc313` chip:
+The EFR32MG21 (a Tuya ZS3L module) sits on the fuart, `/dev/ttyS1` (`root:dialout 0660`, mdev), with RTS/CTS and
+without DMA (the device tree's `&fuart`, pins `fuart_mode1`; the UART DMA, urdma, loses transmit data; the console
+is `pm_uart`, `ttyS0`). Its firmware is the user's own: on the boards in use, Silicon Labs' multiprotocol CPC RCP
+(`mp-zb-ot-ble-rcp-uart`: Zigbee, OpenThread and BLE HCI over CPC, SDK 2026.6.2) at 576000 baud 8N1 with RTS/CTS
+(460800 before 2026-11-11); the RCP and the host's `cpcd.conf` must name the same rate. Never set ttyS1 to
+921600 baud or more: the UART driver asks for a clock of 16 times the rate, and the clock mux then falls back from
+172.8 MHz to the 12 MHz crystal, which garbles every rate until a reboot. Nothing in the image talks to the module:
+the UART stays a plain tty for the stack that runs on it. Two SoC lines drive it, left to userspace: nothing in
+the device tree claims them, and it names them (`gpio-line-names`) on the `gpio-msc313` chip:
 
 | Line | Pad | Name | What it does |
 |---|---|---|---|
@@ -65,17 +69,30 @@ and the module's own pulls decide (the EFR32's reset has an internal pull-up, so
 The kernel offers what a radio stack asks for, built in: TUN (`/dev/net/tun`, a Thread border router's `wpan0`),
 Bluetooth LE with the H:4 UART line discipline and rfkill, the AF_ALG crypto bluez uses, IPv6 multicast routing
 and route information options, and ipset with the `set` and `pkttype` matches on nftables (`NFT_COMPAT`, for
-iptables' nft backend; the legacy iptables tables are off). The image carries no system Bluetooth (no `bluetooth`
-feature, no bluez): Bluetooth is the user's stack's, `btattach` and `bluetoothd` included, and the kernel only
-offers it.
+iptables' nft backend; the legacy iptables tables are off).
 
-When the module (or a host-controller bridge on a pty) presents an HCI over H:4, attach it by hand
-(`/sys/class/rfkill/rfkill*/soft` holds a soft block):
+### System Bluetooth
+
+`ssd202d.basic` has the `bluetooth` feature: OpenRC takes `mica-bluetooth-mini` (bluez without udev), and
+`bluetoothd` runs from boot. The board's package `mica-ssd202d-bluetooth` (`extras/ssd202d-bluetooth`) puts
+`mica-bt` in the default runlevel but carries no `/etc/mica/bt.conf` yet, so `mica-bt` attaches nothing:
+`bluetoothd` runs with no adapter and ttyS1 stays free for the user's own `cpcd`.
+
+The CPC firmware does not present a plain H:4 HCI on the UART: `btattach` straight on ttyS1 does not work with it.
+Its BLE reaches the host as `cpcd` -> `cpc-hci-bridge` -> a pty -> `btattach -B <pty> -P h4` -> `hci0` ->
+`bluetoothd`, beside the user's `zigbeed` (CPC instance 1) and `otbr-agent` (instance 2) on the same `cpcd`. System
+Bluetooth on this board waits for the next step, which ships `cpcd` and `cpc-hci-bridge` as this board's packages
+and names the bridge's pty in `bt.conf` (docs/plan/20261204-0400-ssd202d-bluetooth.md). Until then, a user stack
+attaches the bridge's pty by hand (`/sys/class/rfkill/rfkill*/soft` holds a soft block):
 
 ```sh
-btattach -B /dev/ttyS1 -P h4 -S 460800 &     # or -B <the bridge's pty>
+btattach -B <the bridge's pty> -P h4 &
 bluetoothctl show                             # hci0
 ```
+
+The module reports its own public Bluetooth address; the host sets none. It is flashed through its Gecko
+bootloader over the same UART (boot-select low through the reset, below; then `cpcd -f image.gbl` at 115200
+without flow control). Its factory firmware is unknown.
 
 The legacy sysfs GPIO interface is on beside the character device (`/dev/gpiochip*`, `root:gpio 0660`). A
 line's sysfs number is its chip's base plus the line; the base is assigned at boot (512 is expected for

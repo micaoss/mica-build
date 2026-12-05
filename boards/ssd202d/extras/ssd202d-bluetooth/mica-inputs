@@ -1,0 +1,4 @@
+# mica-inputs v1
+package mica-ssd202d-bluetooth
+path boards/ssd202d/extras/ssd202d-bluetooth
+path common/package/copyright

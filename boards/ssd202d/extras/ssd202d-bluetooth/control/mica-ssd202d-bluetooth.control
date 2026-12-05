@@ -1,0 +1,14 @@
+Package: mica-ssd202d-bluetooth
+Version: 0.0.1-1
+Source-Date-Epoch: 1796342400
+Architecture: @ARCH@
+Maintainer: mica build <mica@example.invalid>
+Section: admin
+Priority: optional
+Depends: mica-bluetooth, openrc
+Description: Bluetooth through the ssd202d's radio module
+ mica-bt (mica-bluetooth's HCI attach) in the default runlevel, as that package
+ leaves it to the product. No /etc/mica/bt.conf yet: the EFR32MG21 on the fuart
+ runs a multiprotocol CPC firmware whose HCI reaches the host only through
+ cpcd and cpc-hci-bridge, so mica-bt attaches nothing and /dev/ttyS1 stays
+ free for the user's own cpcd until those ship with this package.
