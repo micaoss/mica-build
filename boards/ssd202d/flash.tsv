@@ -27,10 +27,15 @@ reserve	system	4
 reserve	data	4
 # DATA grows at the first boot (mica-core's runkit, board.ubi.storeReserve) into every free LEB beside the factory
 # content but this store reserve, so a bigger chip grows DATA by itself; the data row above is then the minimum the
-# image carries. The store alone: an update fetches its objects straight into their static volumes (mica-core
-# 78489bf), so DATA stages nothing. In LEBs of 126976 bytes, today's objects are a deployment of 98, a core set of 57
-# and a largest object of 70; twice those for growth and the system reserve's 34 make 484 LEBs, 58.6 MiB (488, 59.1 MiB,
-# with the radio kernel's FIT two LEBs larger), so 60 MiB, 495 LEBs. mica-core states the same value in its board
-# policy fixture (tests/fixtures/component-contracts/cases.json, storeReserve 62914560 since 0.0.10).
+# image carries. An update fetches its objects straight into their static volumes (mica-core 78489bf).
+# The enforced rule (src/image/flash-layout.ts ubiCapacity, checked at every image build): the store reserve holds
+# what an update adds beside the factory content, one deployment, one core set, the largest object being written
+# and the system reserve. In LEBs of 126976 bytes, today a deployment of 98, a core set of 57, a largest object of
+# 70 and the system reserve's 34 make 259 LEBs, 31.4 MiB.
+# The margin rule (not enforced, how the value was chosen): twice the deployment, core set and largest object for
+# growth, plus the system reserve: 484 LEBs, 58.6 MiB (488, 59.1 MiB, with the radio kernel's FIT two LEBs larger).
+# So 60 MiB, 495 LEBs. A root that outgrows the margin rule stays legal while the enforced rule holds; raising the
+# value means a core fixture change. mica-core states the same value in its board policy fixture
+# (tests/fixtures/component-contracts/cases.json, storeReserve 62914560 since 0.0.10).
 reserve	store	60
 raw	22
