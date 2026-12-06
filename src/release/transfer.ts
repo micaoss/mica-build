@@ -3,7 +3,7 @@
 // a chunk at "../chunks/<digest>" from it; the download host serves <dir>/chunks/<digest> as a range of the
 // directory's own objects/<sha256>, found through these indexes, so no chunk is stored. Publishing is idempotent, so a
 // failed run is rerun whole.
-import { call } from './res.ts'
+import { call, stageAndBatch } from './res.ts'
 import { transfer, type ArchiveObject } from './chunks.ts'
 
 const BATCH = 200
@@ -24,13 +24,20 @@ async function upload(namespace: string, sha256: string, bytes: Uint8Array): Pro
   }
 }
 
-type Item = { path: string, source: { uploadId: string }, contentType: string }
+type Index = { path: string, bytes: Uint8Array }
 
-async function batch(namespace: string, items: Item[]): Promise<number> {
+/** Publish `indexes` in batches of BATCH, each staged with new upload ids, and again when its batch fails
+ * (stageAndBatch). */
+async function batch(namespace: string, indexes: Index[]): Promise<number> {
   let changed = 0
-  for (let i = 0; i < items.length; i += BATCH) {
-    const r = await call<{ objects: { outcome: string }[] }>('POST', `/res/namespaces/${namespace}/batch`, { objects: items.slice(i, i + BATCH) }, 3)
-    changed += r.data.objects.filter(o => o.outcome !== 'unchanged').length
+  for (let i = 0; i < indexes.length; i += BATCH) {
+    const part = indexes.slice(i, i + BATCH)
+    const stage = async () => {
+      const items = []
+      for (const x of part) items.push({ path: x.path, source: { uploadId: await upload(namespace, sha256(x.bytes), x.bytes) }, contentType: 'application/octet-stream' })
+      return items
+    }
+    changed += (await stageAndBatch(namespace, stage)).objects.filter(o => o.outcome !== 'unchanged').length
   }
   return changed
 }
@@ -41,10 +48,7 @@ export type TransferOutcome = { objects: number, chunks: number, changed: number
  * of the largest object and its first chunk, from the download host. */
 export async function publishTransfer(namespace: string, dir: string, objects: ArchiveObject[]): Promise<TransferOutcome> {
   const t = transfer(objects)
-  const indexes: Item[] = []
-  for (const i of t.indexes)
-    indexes.push({ path: `${dir}/${i.path}`, source: { uploadId: await upload(namespace, sha256(i.bytes), i.bytes) }, contentType: 'application/octet-stream' })
-  const changed = await batch(namespace, indexes)
+  const changed = await batch(namespace, t.indexes.map(i => ({ path: `${dir}/${i.path}`, bytes: i.bytes })))
   const outcome = { objects: t.indexes.length, chunks: t.chunks.length, changed }
   say(`res: transfer of ${namespace}/${dir}/: ${outcome.objects} index(es) over ${outcome.chunks} chunk(s), ${changed} changed`)
 

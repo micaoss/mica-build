@@ -41,7 +41,7 @@ import { coreRows, fetchPool } from '../pool/pool.ts'
 import { REPO_ROOT } from '../pool/producers.ts'
 import { ARCH_CHOICES, ARCHES, isArch, type Arch } from '../rootfs/runtime/arch.ts'
 import { archiveObjects } from './chunks.ts'
-import { call, eventually, joined } from './res.ts'
+import { call, eventually, joined, stageAndBatch, stagePulled } from './res.ts'
 import { publishTransfer } from './transfer.ts'
 import { DOWNLOADS, fetchBytes, ghCreateDraft, ghPublish, ghUpload, listReleases, readsBackAs, ScopedReleaseError, type GithubRelease } from './scoped.ts'
 
@@ -245,15 +245,9 @@ export async function publishCoreToRes(label: string, dryRun = false): Promise<s
   }
   const contentType = 'application/octet-stream'
   // The steps of a product release (src/release/res.ts): stage, one batch, the record.
-  const uploads = new Map<string, string>()
-  for (const a of archives) {
-    const r = await call<{ id: string }>('POST', '/res/namespaces/mica/uploads/pull', { origin: `https://github.com/${GITHUB}/releases/download/${label}/${a.name}`, sha256: a.sha256, contentType }, 6)
-    uploads.set(a.name, r.data.id)
-    say(`res: staged ${a.name}`)
-  }
-  const batch = await call<{ objects: { outcome: string }[] }>('POST', '/res/namespaces/mica/batch',
-    { objects: archives.map(a => ({ path: `${record.product}/${tag.stamp}/${a.name}`, source: { uploadId: uploads.get(a.name)! }, contentType })) }, 3)
-  say(`res: published ${archives.length} file(s) under mica/${record.product}/${tag.stamp}/ (${batch.data.objects.map(o => o.outcome).join(', ')})`)
+  const batch = await stageAndBatch('mica', () => stagePulled(archives.map(a => ({ name: a.name, sha256: a.sha256, path: `${record.product}/${tag.stamp}/${a.name}`, contentType,
+    origin: `https://github.com/${GITHUB}/releases/download/${label}/${a.name}` }))))
+  say(`res: published ${archives.length} file(s) under mica/${record.product}/${tag.stamp}/ (${batch.objects.map(o => o.outcome).join(', ')})`)
   const posted = await call<{ outcome?: string }>('POST', '/res/releases', record, 3)
   const outcome = posted.data.outcome ?? (posted.status === 201 ? 'created' : 'unchanged')
   say(`res: release ${label} recorded (${outcome})`)

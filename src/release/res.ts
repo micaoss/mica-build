@@ -42,6 +42,11 @@ function die(message: string): never {
 type Asset = { kind: 'image' | 'update', form: string, name: string, sha256: string }
 export type Layer = { digest: string, size: number, annotations?: Record<string, string> }
 
+/** A refused or unanswered call of the control plane, with its HTTP status (0: no answer). */
+export class ResCallError extends ScopedReleaseError {
+  constructor(message: string, readonly status: number) { super(message) }
+}
+
 /** One call of the control plane; a refusal is reported with res's own code and message. */
 export async function call<T>(method: string, path: string, body: unknown, retries = 0): Promise<{ status: number, data: T }> {
   const base = `${process.env['MICA_RES_BASE'] || 'https://res.micaos.dev'}/admin/api`
@@ -50,7 +55,7 @@ export async function call<T>(method: string, path: string, body: unknown, retri
   for (let attempt = 0; ; attempt++) {
     let status = 0, text = ''
     try {
-      const r = await fetch(`${base}${path}`, { method, headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(600000) })
+      const r = await fetch(`${base}${path}`, { method, headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(Number(process.env['MICA_RES_CALL_TIMEOUT_MS'] || 600000)) })
       status = r.status
       text = await r.text()
     }
@@ -63,8 +68,29 @@ export async function call<T>(method: string, path: string, body: unknown, retri
     try { answer = JSON.parse(text) }
     catch { /* not JSON: reported below */ }
     if (status < 200 || status >= 300 || answer.success !== true)
-      die(`${method} ${path} answered HTTP ${status}${answer.error ? ` ${answer.error.code ?? ''}: ${answer.error.message ?? ''}` : `: ${text.slice(0, 300)}`}`)
+      throw new ResCallError(`res: error: ${method} ${path} answered HTTP ${status}${answer.error ? ` ${answer.error.code ?? ''}: ${answer.error.message ?? ''}` : `: ${text.slice(0, 300)}`}`, status)
     return { status, data: answer.data as T }
+  }
+}
+
+export type BatchItem = { path: string, source: { uploadId: string }, contentType: string }
+
+/**
+ * Stage files (`stage`, which returns them with fresh upload ids) and publish them in one batch. An upload id is
+ * consumed by the first batch that reaches res, so a batch is never replayed with the same ids: one that gets no
+ * answer, stalls, or answers 429, 5xx or 404 (an upload res no longer has) is staged again with new ids and posted
+ * once more, up to `attempts` times. Any other refusal is final.
+ */
+export async function stageAndBatch(namespace: string, stage: () => Promise<BatchItem[]>, attempts = 3): Promise<{ objects: { outcome: string }[] }> {
+  for (let attempt = 1; ; attempt++) {
+    const objects = await stage()
+    try { return (await call<{ objects: { outcome: string }[] }>('POST', `/res/namespaces/${namespace}/batch`, { objects })).data }
+    catch (e) {
+      const status = e instanceof ResCallError ? e.status : -1
+      if (attempt >= attempts || !(status === 0 || status === 404 || status === 429 || status >= 500)) throw e
+      say(`res: the batch of ${objects.length} file(s) failed (${(e as Error).message}); staging again with new upload ids (attempt ${attempt + 1} of ${attempts})`)
+      await Bun.sleep(Number(process.env['MICA_RES_RETRY_SLEEP_MS'] ?? 2000 * 2 ** attempt))
+    }
   }
 }
 
@@ -123,6 +149,17 @@ export function releaseRecord(label: string, rows: string[][], layers: Map<strin
   }
 }
 
+/** Stage each file by a pull from its public URL (res refuses bytes of another digest), with a new upload id. */
+export async function stagePulled(files: { name: string, sha256: string, path: string, contentType: string, origin: string }[]): Promise<BatchItem[]> {
+  const items: BatchItem[] = []
+  for (const f of files) {
+    const r = await call<{ id: string }>('POST', '/res/namespaces/mica/uploads/pull', { origin: f.origin, sha256: f.sha256, contentType: f.contentType }, 6)
+    items.push({ path: f.path, source: { uploadId: r.data.id }, contentType: f.contentType })
+    say(`res: staged ${f.name}`)
+  }
+  return items
+}
+
 /** Post one published release; with dryRun, rebuild its record from its published assets and post nothing.
  * Returns res's outcome for the release record (`created`, `unchanged`, ...) or `dry-run`. */
 export async function publishToRes(label: string, work: string, dryRun = false): Promise<string> {
@@ -151,18 +188,11 @@ export async function publishToRes(label: string, work: string, dryRun = false):
   const contentType = (name: string) => (name.endsWith('.gz') ? 'application/gzip' : 'application/octet-stream')
   const path = (name: string) => `${product}/${stamp}/${name}`
 
-  // 1. Stage: res pulls each file from its public asset URL and refuses bytes of another digest.
-  const uploads = new Map<string, string>()
-  for (const a of assets) {
-    const r = await call<{ id: string }>('POST', '/res/namespaces/mica/uploads/pull',
-      { origin: `https://github.com/micaoss/mica-build/releases/download/${label}/${a.name}`, sha256: a.sha256, contentType: contentType(a.name) }, 6)
-    uploads.set(a.name, r.data.id)
-    say(`res: staged ${a.name}`)
-  }
-  // 2. Publish every file in one batch, one catalog snapshot.
-  const batch = await call<{ objects: { outcome: string }[] }>('POST', '/res/namespaces/mica/batch',
-    { objects: assets.map(a => ({ path: path(a.name), source: { uploadId: uploads.get(a.name)! }, contentType: contentType(a.name) })) }, 3)
-  say(`res: published ${assets.length} file(s) under mica/${product}/${stamp}/ (${batch.data.objects.map(o => o.outcome).join(', ')})`)
+  // 1. Stage: res pulls each file from its public asset URL and refuses bytes of another digest. 2. Publish every
+  // file in one batch, one catalog snapshot; a failed batch is staged again with new upload ids.
+  const batch = await stageAndBatch('mica', () => stagePulled(assets.map(a => ({ name: a.name, sha256: a.sha256, path: path(a.name), contentType: contentType(a.name),
+    origin: `https://github.com/micaoss/mica-build/releases/download/${label}/${a.name}` }))))
+  say(`res: published ${assets.length} file(s) under mica/${product}/${stamp}/ (${batch.objects.map(o => o.outcome).join(', ')})`)
   // 3. The record; res reads the full archive for the device plane.
   const posted = await call<{ outcome?: string }>('POST', '/res/releases', record, 3)
   const outcome = posted.data.outcome ?? (posted.status === 201 ? 'created' : 'unchanged')
