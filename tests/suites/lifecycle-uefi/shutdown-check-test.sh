@@ -66,10 +66,21 @@ changes={
     'openrc-order': '\n'.join(reversed(good.splitlines()))+'\n',
     'openrc-duplicate': good+good,
     'openrc-stamp-garbage': good.replace('reboot: Power down','[ 58.6x] reboot: Power down'),
+    'openrc-pid1-action': good.replace('Received "poweroff"','Received "reboot"'),
+    'openrc-pid1-late': good.replace('PID1: Received "poweroff" from FIFO...\n','').replace('reboot: Power down','PID1: Received "poweroff" from FIFO...\nreboot: Power down'),
+    'openrc-pid1-twice': 'PID1: Received "poweroff" from FIFO...\n'+good,
 }
 for name,text in changes.items(): (root/name).write_text(text)
 PY
-for case in openrc-missing openrc-action openrc-error openrc-order openrc-duplicate openrc-stamp-garbage; do
+# PID 1's own line is best-effort (a SIGCHLD can interrupt its console write): its absence alone is no failure. The
+# fixture is the console of a uefi-x64.openrc-full probe that lost it and powered off cleanly (2026-12-06).
+LOST="$HERE/fixtures/openrc-pid1-line-lost.serial.log"
+bash "$HERE/shutdown-check.sh" "$LOST" poweroff openrc
+sed 's/reboot: Power down/reboot: Restarting system/' "$LOST" > "$WORK/openrc-lost-action"
+sed 's/ re-mounted \([0-9a-f-]*\) ro\./ re-mounted \1 rw./' "$LOST" > "$WORK/openrc-lost-not-ro"
+grep -q 'rw\.' "$WORK/openrc-lost-not-ro"
+for case in openrc-missing openrc-action openrc-error openrc-order openrc-duplicate openrc-stamp-garbage openrc-pid1-action openrc-pid1-late openrc-pid1-twice \
+    openrc-lost-action openrc-lost-not-ro; do
     if bash "$HERE/shutdown-check.sh" "$WORK/$case" poweroff openrc > "$WORK/result" 2>&1; then
         echo "FAIL: invalid shutdown evidence accepted: $case" >&2; exit 1
     fi
