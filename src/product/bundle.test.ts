@@ -7,6 +7,9 @@ import { canonicalJson } from '../image/components.ts'
 import { BUNDLE_RECORD, checkBundle, checkPackager, gradeOf, toBeSigned, trustOf, writeBundleRecord, type AssemblyExpectation, type BundleRecord } from './bundle.ts'
 
 let work: string, dir: string, signing: string, expectation: AssemblyExpectation
+const POLICY = { board: { watchdog: { confirmS: 600 } } }
+const TRUSTED_KEYS = 'verity certificate\nmodule certificate\n'
+const LOCKS = { 'locks/upstream.lock': 'b'.repeat(64) }
 
 const prepared = (path: string, parameters: unknown) => writeFileSync(join(path, 'prepared.json'), canonicalJson({ schema: 'mica/prepared/v1', parameters }))
 
@@ -23,16 +26,79 @@ beforeEach(() => {
   writeFileSync(join(dir, 'root/rootfs.img'), 'root image')
   prepared(join(dir, 'root'), { rootHash: 'a'.repeat(64) })
   writeFileSync(join(dir, 'kernel/modules.tar'), 'modules')
+  writeFileSync(join(dir, 'kernel/trusted-keys.pem'), TRUSTED_KEYS)
+  writeFileSync(join(dir, 'kernel/config'), 'CONFIG_MODULE_SIG=y\n')
   writeFileSync(join(dir, 'kernel/input/kernel'), 'kernel image')
   writeFileSync(join(dir, 'kernel/firmware/regulatory.db'), 'regdb')
-  prepared(join(dir, 'kernel'), { policy: { board: { watchdog: { confirmS: 600 } } }, signsModules: true })
+  prepared(join(dir, 'kernel'), { policy: POLICY, signsModules: true })
   writeFileSync(join(dir, 'firmware/u-boot.bin'), 'loader')
   prepared(join(dir, 'firmware'), { board: 'b' })
   writeFileSync(join(dir, 'core-set/cores/micad/core.img'), 'core image')
   writeFileSync(join(dir, 'lifecycle/mica-runkit'), 'runkit')
   writeBundleRecord(dir, { product: 'b.basic', board: 'b', arch: 'armhf', profile: 'prod', version: 'v1', release: '', sourceDateEpoch: 1577836800,
-    grade: gradeOf(signing), secretMaterial: false, trust: trustOf(signing), locks: {}, boardFiles: { 'boards/b/layout.tsv': 'c'.repeat(64) }, tools: { packager: 'd'.repeat(64) } })
-  expectation = { product: 'b.basic', board: 'b', grade: gradeOf(signing), trust: trustOf(signing), boardFiles: { 'boards/b/layout.tsv': 'c'.repeat(64) }, packager: 'd'.repeat(64) }
+    grade: gradeOf(signing), secretMaterial: false, trust: trustOf(signing), locks: LOCKS, boardFiles: { 'boards/b/layout.tsv': 'c'.repeat(64) }, tools: { packager: 'd'.repeat(64) } })
+  expectation = { product: 'b.basic', board: 'b', grade: gradeOf(signing), trust: trustOf(signing), boardFiles: { 'boards/b/layout.tsv': 'c'.repeat(64) }, packager: 'd'.repeat(64),
+    locks: LOCKS, policy: POLICY, trustedKeys: TRUSTED_KEYS }
+})
+
+/** The bundle changed by `change`, with bundle.json written again so that it agrees with itself: files and
+ *  toBeSigned re-derive, so only a check against the workspace's own values can refuse it. */
+function selfConsistent(fields: Partial<BundleRecord>, change: () => void = () => {}) {
+  const { schema: _s, files: _f, toBeSigned: _t, ...record } = JSON.parse(readFileSync(join(dir, BUNDLE_RECORD), 'utf8')) as BundleRecord
+  rmSync(join(dir, BUNDLE_RECORD))
+  change()
+  writeBundleRecord(dir, { ...record, ...fields })
+}
+
+describe('a tampered bundle that agrees with its own record is refused against the workspace (2e)', () => {
+  test('rewritten unchanged, it passes', () => {
+    selfConsistent({})
+    expect(checkBundle(dir, expectation).product).toBe('b.basic')
+  })
+  test('E1: pins other than the workspace\'s', () => {
+    selfConsistent({ locks: { 'locks/upstream.lock': 'e'.repeat(64) } })
+    expect(() => checkBundle(dir, expectation)).toThrow(`lock file locks/upstream.lock: recorded ${'e'.repeat(64)}, the workspace has ${'b'.repeat(64)}`)
+    selfConsistent({ locks: {} })
+    expect(() => checkBundle(dir, expectation)).toThrow('lock file locks/upstream.lock: recorded none')
+  })
+  test('E2: a boot policy without its watchdog, or with data encryption dropped', () => {
+    selfConsistent({}, () => prepared(join(dir, 'kernel'), { policy: { board: {} }, signsModules: true }))
+    expect(() => checkBundle(dir, expectation)).toThrow('kernel policy: the bundle carries {"board":{}}')
+    const encrypted = { ...POLICY, dataEncryption: { mode: 'tpm2' } }
+    expect(() => checkBundle(dir, { ...expectation, policy: encrypted })).toThrow('the workspace derives')
+  })
+  test('E3: a module-signing kernel that embeds another certificate, or none', () => {
+    selfConsistent({}, () => writeFileSync(join(dir, 'kernel/trusted-keys.pem'), TRUSTED_KEYS + 'an attacker certificate\n'))
+    expect(() => checkBundle(dir, expectation)).toThrow('kernel trusted-keys.pem')
+    selfConsistent({}, () => rmSync(join(dir, 'kernel/trusted-keys.pem')))
+    expect(() => checkBundle(dir, expectation)).toThrow('kernel trusted-keys.pem: the bundle\'s none')
+  })
+  test('E3: a kernel that checks no module signature embeds nothing assembly compares', () => {
+    selfConsistent({}, () => {
+      rmSync(join(dir, 'kernel/trusted-keys.pem'))
+      writeFileSync(join(dir, 'kernel/config'), '# CONFIG_MODULE_SIG is not set\n')
+      prepared(join(dir, 'kernel'), { policy: POLICY, signsModules: false })
+    })
+    expect(checkBundle(dir, { ...expectation, trustedKeys: undefined }).product).toBe('b.basic')
+  })
+  test('E3: a record that claims no module signing for a kernel whose config checks them', () => {
+    selfConsistent({}, () => { rmSync(join(dir, 'kernel/trusted-keys.pem')); prepared(join(dir, 'kernel'), { policy: POLICY, signsModules: false }) })
+    expect(() => checkBundle(dir, expectation)).toThrow('kernel signsModules false, and its config says true')
+  })
+  test('E3: a workspace whose board kernel signs modules refuses a bundle without its certificates', () => {
+    selfConsistent({}, () => {
+      rmSync(join(dir, 'kernel/trusted-keys.pem'))
+      writeFileSync(join(dir, 'kernel/config'), '# CONFIG_MODULE_SIG is not set\n')
+      prepared(join(dir, 'kernel'), { policy: POLICY, signsModules: false })
+    })
+    expect(() => checkBundle(dir, expectation)).toThrow('kernel trusted-keys.pem: the bundle\'s none')
+  })
+  test('E4: a release stamped with another version, or another source date', () => {
+    selfConsistent({ release: '20261206-0100', version: 'v1' })
+    expect(() => checkBundle(dir, expectation)).toThrow('version v1 of release 20261206-0100')
+    selfConsistent({ release: '', sourceDateEpoch: 1 })
+    expect(() => checkBundle(dir, expectation)).toThrow('sourceDateEpoch 1, not 1577836800')
+  })
 })
 afterEach(() => rmSync(work, { recursive: true, force: true }))
 

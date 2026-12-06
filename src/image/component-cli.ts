@@ -15,8 +15,8 @@ import { assembleFileImage, FILE_IMAGE_TOOLS } from './file-image.ts'
 import { assembleFlashImage } from './flash-image.ts'
 import { loadFlashLayout } from './flash-layout.ts'
 import { MTD_UTILS } from './toolsets.ts'
-import { loadLayout, partitionOf } from './file-layout.ts'
-import { prepareBootFirmware, prepareKernel, signBootFirmware, signKernel } from './kernel-package.ts'
+import { loadLayout } from './file-layout.ts'
+import { kernelPartitions, prepareBootFirmware, prepareKernel, signBootFirmware, signKernel } from './kernel-package.ts'
 import { maintainFirmware } from './firmware-maintenance.ts'
 import { factoryImageFilename } from './image-name.ts'
 import { fileSha256 } from './release-manifest.ts'
@@ -168,7 +168,7 @@ async function main() {
       const input = path('input')
       const prepare = (prepared: string) => {
         // A gpt board's policy names SYSTEM and DATA by partition UUID; a ubi board's names its UBI volumes.
-        const partitions = loadBoardFacts(value('board'), storageLayout).storage === 'ubi' ? {} : { systemPartUuid: partitionOf(layout(), 'system').guid, dataPartUuid: partitionOf(layout(), 'data').guid }
+        const partitions = kernelPartitions(value('board'), storageLayout)
         const profile = value('profile')
         if (profile !== 'dev' && profile !== 'prod') throw new Error('--profile must be dev or prod')
         prepareKernel({ board: kernelBoard(), profile, storageLayout, kernelDirectory: input, runkit: path('runkit'), publicKeys: keys(), ...partitions,

@@ -51,7 +51,7 @@ import { loadBoardFacts } from '../image/board-facts.ts'
 import { FIRMWARE_FORMATS } from '../image/firmware-formats.ts'
 import { unpackArchive } from '../image/component-archive.ts'
 import { channelModuleSigning } from '../image/module-signing.ts'
-import { packagerInputs } from '../image/kernel-package.ts'
+import { kernelPartitions, kernelPolicy, packagerInputs } from '../image/kernel-package.ts'
 import { canonicalJson, type RootFacts } from '../image/components.ts'
 import { ROOT_INTERFACE_LEVEL } from '../image/core-components.ts'
 import { authenticateCoreSet, checkCoreSetForProduct, coreSetId, type ServedProduct } from '../image/core-set.ts'
@@ -338,8 +338,10 @@ export async function build(o: Options): Promise<void> {
   const modules = channelModuleSigning(kernelDirectory, { ...process.env, MICA_SIGNING_OUTPUT: signing })
   const bundleDir = split === undefined ? join(out, 'bundle') : resolve(split.dir)
   // The fetched board's files assembly reads besides the bundle: they are named in bundle.json and held to it.
-  const boardFiles = () => Object.fromEntries(['board.env', 'images.tsv', 'layout.tsv', 'flash.tsv', ...(p.storageLayout ? [`layout-${p.storageLayout}.tsv`] : [])]
-    .filter(f => existsSync(join(p.boardDir, f))).map(f => [relative(REPO_ROOT, join(p.boardDir, f)), sha256(join(p.boardDir, f))]))
+  // The policy's inputs too: the board's watchdog and encryption facts and the product's own declarations.
+  const boardFiles = () => Object.fromEntries([...['board.env', 'images.tsv', 'layout.tsv', 'flash.tsv', 'watchdog.env', 'data-encryption.env',
+    ...(p.storageLayout ? [`layout-${p.storageLayout}.tsv`] : [])].map(f => join(p.boardDir, f)), join(productDir(o.name), 'product.env')]
+    .filter(f => existsSync(f)).map(f => [relative(REPO_ROOT, f), sha256(f)]))
   const trust = () => trustOf(signing, modules?.certificate)
 
   // THE VERSION THIS BUILD IS STAMPED WITH, computed BEFORE the receipt because the receipt records it and
@@ -350,8 +352,20 @@ export async function build(o: Options): Promise<void> {
     try { return check() }
     catch (e) { fail(`error: ${e instanceof Error ? e.message : String(e)}`) }
   }
-  const checked = () => refusing(() => checkBundle(bundleDir, { product: o.name, board: p.board, grade: gradeOf(signing), trust: trust(), boardFiles: boardFiles() }))
+  // What the workspace derives on its own, which a bundle's record cannot vouch for: its pins, the product's boot
+  // policy, and the certificates a module-signing kernel embeds (the board kernel build's `cat` of the verity and
+  // module certificates).
+  const expectedPolicy = () => kernelPolicy({ board: p.board, storageLayout: p.storageLayout, publicKeys: [publicKey], ...kernelPartitions(p.board, p.storageLayout),
+    ...(p.ownerConfirm === 'on' ? { ownerConfirmation: true } : {}), ...(p.watchdogPolicy === undefined ? {} : { watchdog: p.watchdogPolicy }),
+    ...(p.dataEncryption === undefined ? {} : { dataEncryption: p.dataEncryption }) })
+  const trustedKeys = () => {
+    if (modules === undefined) return undefined
+    return readFileSync(join(signing, 'verity/signer.cert.pem'), 'utf8') + readFileSync(modules.certificate, 'utf8')
+  }
+  const checked = () => refusing(() => checkBundle(bundleDir, { product: o.name, board: p.board, grade: gradeOf(signing), trust: trust(), boardFiles: boardFiles(),
+    locks: treeDigests(REPO_ROOT, 'locks'), policy: expectedPolicy(), trustedKeys: trustedKeys() }))
   const record = split?.step === 'assemble' ? checked() : undefined
+  if (record !== undefined) say(`bundle: files, toBeSigned, grade, trust, board files; E1 locks, E2 policy, E3 trusted keys, E4 stamp: PASS (${bundleDir})`)
   const version = record !== undefined ? record.version : o.stamp === '' ? treeVersion(REPO_ROOT) : o.stamp
   const release = record !== undefined ? record.release : o.release
   if (record !== undefined && release !== '') {

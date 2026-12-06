@@ -19,6 +19,7 @@ import { coreCarriesDataEncryption, type DataEncryption, policyProblem } from '.
 import { type Watchdog, watchdogProblem } from '../product/watchdog.ts'
 import { hostPath } from '../shared/host-path.ts'
 import { finishPrepared, readPrepared, signingWork } from './prepared.ts'
+import { loadLayout, partitionOf } from './file-layout.ts'
 
 export type { Profile }
 
@@ -180,6 +181,45 @@ interface PreparedKernel {
   signsModules: boolean
 }
 
+/** What a product's boot policy is derived from: the board, the product's declarations and the metadata trust set. */
+export type PolicyInputs = Pick<KernelInputs, 'board' | 'storageLayout' | 'publicKeys' | 'systemPartUuid' | 'dataPartUuid' | 'ownerConfirmation' | 'watchdog' | 'dataEncryption'>
+
+function kernelPolicyParts(inputs: PolicyInputs) {
+  const { board, systemPartUuid, dataPartUuid, publicKeys } = inputs
+  const facts = loadBoardFacts(board, inputs.storageLayout)
+  if (facts.storage === 'ubi') {
+    if (systemPartUuid !== undefined || dataPartUuid !== undefined) throw new Error(`${board} stores on UBI, whose policy carries no partition UUID`)
+  }
+  else { for (const uuid of [systemPartUuid, dataPartUuid]) if (uuid === undefined || !/^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(uuid)) throw new Error('Invalid storage partition UUID') }
+  const partitions = facts.storage === 'ubi' ? {} : { systemPartUuid, dataPartUuid }
+  const product = inputs.ownerConfirmation ? { product: { ownerEnrolment: { requirePhysicalConfirmation: true } } } : {}
+  if (inputs.dataEncryption !== undefined) {
+    const problem = policyProblem(inputs.dataEncryption)
+    if (problem !== undefined) throw new Error(`Kernel policy refused: ${problem}`)
+    if (!coreCarriesDataEncryption()) throw new Error('Kernel policy refused: dataEncryption needs a mica-core pin that reads it (W1); the pinned core\'s contract fixture has no dataEncryption cases')
+  }
+  const encryption = inputs.dataEncryption === undefined ? {} : { dataEncryption: inputs.dataEncryption }
+  if (inputs.watchdog !== undefined) {
+    const problem = watchdogProblem(inputs.watchdog)
+    if (problem !== undefined) throw new Error(`Kernel policy refused: ${problem}`)
+  }
+  const boardPolicy = inputs.watchdog === undefined ? facts.policy : { ...facts.policy, watchdog: inputs.watchdog }
+  return { partitions, product, encryption, boardPolicy, policy: { board: boardPolicy, publicKeys, ...partitions, ...product, ...encryption } }
+}
+
+/** SYSTEM's and DATA's partition UUIDs a gpt board's policy names, out of the fetched board's layout; none on UBI. */
+export function kernelPartitions(board: string, storageLayout: string): { systemPartUuid?: string, dataPartUuid?: string } {
+  if (loadBoardFacts(board, storageLayout).storage === 'ubi') return {}
+  const layout = loadLayout(join(REPO_ROOT, '_out', 'boards', board), storageLayout)
+  return { systemPartUuid: partitionOf(layout, 'system').guid, dataPartUuid: partitionOf(layout, 'data').guid }
+}
+
+/** The boot policy (boot.json without its identity) a kernel of this board and product is prepared with: what
+ *  assembly holds a bundle's kernel/prepared.json to before it signs the boot object. */
+export function kernelPolicy(inputs: PolicyInputs): Record<string, unknown> {
+  return kernelPolicyParts(inputs).policy
+}
+
 /**
  * The kernel, prepared: every check of its board, its configuration and its command line, and every input of its
  * support image and its boot object, unsigned. modules.tar (and the board's radio firmware with the regulatory
@@ -188,18 +228,14 @@ interface PreparedKernel {
  * user-space rootfs.
  */
 export function prepareKernel(inputs: Omit<KernelInputs, 'contentSigning' | 'bootSigning' | 'moduleSigning'>) {
-  const { board, profile, kernelDirectory, runkit, publicKeys, systemPartUuid, dataPartUuid, output } = inputs
+  const { board, profile, kernelDirectory, runkit, publicKeys, output } = inputs
   const facts = loadBoardFacts(board, inputs.storageLayout)
   const { arch, kernelImage: kernelName } = facts
   const backend = BACKENDS[facts.backend]
   const executables = kernelExecutables(runkit, arch)
   if (existsSync(output)) throw new Error(`Kernel output exists: ${output}`)
   if (publicKeys.length < 1 || publicKeys.length > 8 || publicKeys.some(key => Buffer.from(key, 'base64').length !== 32 || Buffer.from(key, 'base64').toString('base64') !== key)) throw new Error('Invalid metadata trust set')
-  if (facts.storage === 'ubi') {
-    if (systemPartUuid !== undefined || dataPartUuid !== undefined) throw new Error(`${board} stores on UBI, whose policy carries no partition UUID`)
-  }
-  else { for (const uuid of [systemPartUuid, dataPartUuid]) if (uuid === undefined || !/^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(uuid)) throw new Error('Invalid storage partition UUID') }
-  const partitions = facts.storage === 'ubi' ? {} : { systemPartUuid, dataPartUuid }
+  const { partitions, product, encryption, policy, boardPolicy } = kernelPolicyParts(inputs)
   const release = readFileSync(join(kernelDirectory, 'kernel.release'), 'utf8').trim()
   const config = readFileSync(join(kernelDirectory, 'config'), 'utf8')
   const cmdline = profileCommandLine(facts.cmdline, profile, signsModules(config))
@@ -214,18 +250,6 @@ export function prepareKernel(inputs: Omit<KernelInputs, 'contentSigning' | 'boo
     (declared.values.get('KERNEL_FEATURES') ?? '').split(/\s+/).filter(Boolean))
   if (floorRefusal !== undefined) throw new Error(`Kernel floor differs from the board: ${floorRefusal}`)
   backend.verifyKernel(facts, kernelDirectory, config, cmdline, profile)
-  const product = inputs.ownerConfirmation ? { product: { ownerEnrolment: { requirePhysicalConfirmation: true } } } : {}
-  if (inputs.dataEncryption !== undefined) {
-    const problem = policyProblem(inputs.dataEncryption)
-    if (problem !== undefined) throw new Error(`Kernel policy refused: ${problem}`)
-    if (!coreCarriesDataEncryption()) throw new Error('Kernel policy refused: dataEncryption needs a mica-core pin that reads it (W1); the pinned core\'s contract fixture has no dataEncryption cases')
-  }
-  const encryption = inputs.dataEncryption === undefined ? {} : { dataEncryption: inputs.dataEncryption }
-  if (inputs.watchdog !== undefined) {
-    const problem = watchdogProblem(inputs.watchdog)
-    if (problem !== undefined) throw new Error(`Kernel policy refused: ${problem}`)
-  }
-  const policy = inputs.watchdog === undefined ? facts.policy : { ...facts.policy, watchdog: inputs.watchdog }
   mkdirSync(dirname(output), { recursive: true })
   const work = `${output}.building`
   mkdirSync(work)
@@ -265,8 +289,8 @@ export function prepareKernel(inputs: Omit<KernelInputs, 'contentSigning' | 'boo
     const parameters: PreparedKernel = {
       board, storageLayout: inputs.storageLayout, release,
       buildInputs: { board, arch, kernel: artifactFile(join(kernelDirectory, kernelName)), config: artifactFile(join(kernelDirectory, 'config')),
-        ...backend.buildInputs(facts, kernelDirectory), ...executables, publicKeys, ...partitions, ...product, ...encryption, policy, cmdline },
-      policy: { board: policy, publicKeys, ...partitions, ...product, ...encryption },
+        ...backend.buildInputs(facts, kernelDirectory), ...executables, publicKeys, ...partitions, ...product, ...encryption, policy: boardPolicy, cmdline },
+      policy,
       executables, ...(features ? { features } : {}), signsModules: signsModules(config),
     }
     finishPrepared(work, output, 'kernel', { ...parameters })

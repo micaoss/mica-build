@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { canonicalJson } from '../image/components.ts'
+import { signsModules } from '../image/module-signing.ts'
 
 export const BUNDLE_SCHEMA = 'mica/bundle/v1'
 export const BUNDLE_RECORD = 'bundle.json'
@@ -113,6 +114,13 @@ export interface AssemblyExpectation {
   grade: Grade
   trust: Record<string, string>
   boardFiles: Record<string, string>
+  /** sha256 of each file under the workspace's locks/: the pins assembly signs under. */
+  locks: Record<string, string>
+  /** The boot policy the workspace derives for this product (kernelPolicy): what the signed UKI/FIT may carry. */
+  policy: unknown
+  /** The certificates a module-signing kernel must embed, in the kernel build's order (the verity certificate,
+   *  then the module certificate); undefined when the workspace has no module certificate. */
+  trustedKeys?: string
   /** The packager image's inputs digest; undefined to check it later, once the image is built. */
   packager?: string
 }
@@ -120,8 +128,10 @@ export interface AssemblyExpectation {
 /**
  * The bundle in `dir`, checked before any key is opened: its record for `expect`'s product and board; every file
  * hashed and compared with `files` (none missing, none extra, none changed); every toBeSigned entry derived again
- * from the bytes; its grade, its trust digests and the fetched board's files against the workspace's; and the
- * packager. Every refusal names the bundle, the entry and both digests.
+ * from the bytes; its grade, its trust digests and the fetched board's files against the workspace's; its locks, its
+ * boot policy and a module-signing kernel's embedded certificates against what the workspace derives; its stamp's
+ * coherence; and the packager. The record is only a claim: a bundle rewritten to agree with itself still meets the
+ * workspace's own values here. Every refusal names the bundle, the entry and both values.
  */
 export function checkBundle(dir: string, expect: AssemblyExpectation): BundleRecord {
   function refuse(what: string): never { throw new Error(`bundle ${dir}: ${what}; assembly refuses it before any key is opened`) }
@@ -150,6 +160,26 @@ export function checkBundle(dir: string, expect: AssemblyExpectation): BundleRec
     if (record.trust[domain] !== expect.trust[domain]) refuse(`trust ${domain}: recorded ${record.trust[domain] ?? 'none'}, the signing workspace has ${expect.trust[domain] ?? 'none'}`)
   for (const path of new Set([...Object.keys(record.boardFiles), ...Object.keys(expect.boardFiles)]))
     if (record.boardFiles[path] !== expect.boardFiles[path]) refuse(`board file ${path}: recorded ${record.boardFiles[path] ?? 'none'}, fetched ${expect.boardFiles[path] ?? 'none'}`)
+  // The pins it was built under are the ones assembly signs under (E1).
+  for (const path of new Set([...Object.keys(record.locks), ...Object.keys(expect.locks)]))
+    if (record.locks[path] !== expect.locks[path]) refuse(`lock file ${path}: recorded ${record.locks[path] ?? 'none'}, the workspace has ${expect.locks[path] ?? 'none'}`)
+  // The boot policy goes into the signed boot object: derived again from the board and the product (E2).
+  const kernel = (JSON.parse(readFileSync(join(dir, 'kernel/prepared.json'), 'utf8')) as { parameters: { policy: unknown, signsModules: boolean } }).parameters
+  if (canonicalJson(kernel.policy) !== canonicalJson(expect.policy)) refuse(`kernel policy: the bundle carries ${canonicalJson(kernel.policy)}, the workspace derives ${canonicalJson(expect.policy)}`)
+  // A kernel that checks module signatures embeds the certificates it trusts: exactly the workspace's (E3). Whether
+  // it checks them is read from the kernel's own config, not from the record's claim, and a workspace whose board
+  // kernel signs modules holds every bundle to its certificates.
+  const config = join(dir, 'kernel/config')
+  const checksModules = existsSync(config) && signsModules(readFileSync(config, 'utf8'))
+  if (checksModules !== kernel.signsModules) refuse(`kernel signsModules ${String(kernel.signsModules)}, and its config says ${String(checksModules)}`)
+  if (checksModules || expect.trustedKeys !== undefined) {
+    const embedded = existsSync(join(dir, 'kernel/trusted-keys.pem')) ? readFileSync(join(dir, 'kernel/trusted-keys.pem'), 'utf8') : undefined
+    const digest = (text: string | undefined) => text === undefined ? 'none' : createHash('sha256').update(text).digest('hex')
+    if (embedded === undefined || embedded !== expect.trustedKeys) refuse(`kernel trusted-keys.pem: the bundle's ${digest(embedded)}, the workspace's certificates ${digest(expect.trustedKeys)}`)
+  }
+  // The stamp is assembly's to reproduce (E4).
+  if (record.sourceDateEpoch !== SOURCE_DATE_EPOCH) refuse(`sourceDateEpoch ${record.sourceDateEpoch}, not ${SOURCE_DATE_EPOCH}`)
+  if (record.release !== '' && record.version !== record.release) refuse(`version ${record.version} of release ${record.release}: a release is stamped with its name`)
   if (expect.packager !== undefined) checkPackager(dir, record, expect.packager)
   return record
 }
