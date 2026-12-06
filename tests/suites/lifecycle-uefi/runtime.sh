@@ -102,7 +102,11 @@ if [ "$INIT" = systemd ]; then
     grep -qx "WatchdogDevice=$wd_device" /run/systemd/system.conf.d/50-mica-watchdog.conf ||
         fail "the runkit's systemd drop-in does not name $wd_device: $(cat /run/systemd/system.conf.d/50-mica-watchdog.conf 2>&1)"
     [ "$(systemctl show -p WatchdogDevice --value)" = "$wd_device" ] || fail "systemd's WatchdogDevice is $(systemctl show -p WatchdogDevice --value), not $wd_device"
-    journalctl -b --no-pager -o cat | grep -qF "Using hardware watchdog '$wd_identity'" ||
+    # systemd says it before journald runs, so the line reaches the journal only when journald imports the kernel
+    # log; a check that greps the journal first can race that import. --sync makes journald write out what it has
+    # read, and the kernel log, which the system itself orders, is accepted as well.
+    journalctl --sync
+    { journalctl -b --no-pager -o cat; dmesg; } | grep -qF "Using hardware watchdog '$wd_identity'" ||
         fail "systemd does not say it feeds '$wd_identity' ($wd_device): $(journalctl -b --no-pager -o cat | grep -F 'hardware watchdog' | head -n 2)"
     feeder=systemd
 else
