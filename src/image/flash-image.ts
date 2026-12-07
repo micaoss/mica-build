@@ -6,9 +6,8 @@
 // writes the next deployments' objects.
 //
 // A fixed region of source input:<VARIABLE>:<sha256> holds a local build input that is not in git (a vendor's
-// loader blocks): the file the environment variable names, exactly the region's size and of that sha256, as
-// MICA_AP_SECRET_FILE names a product secret (src/rootfs/build.ts); an unset variable refuses the image, never
-// an erased region in its place. flash.json beside the image records each such region, its variable and its
+// loader blocks): the file the environment variable names, exactly the region's size and of that sha256; an unset
+// variable refuses the image, never an erased region in its place. flash.json beside the image records each such region, its variable and its
 // sha256, and the layout's raw blocks: the leading erase blocks a flasher programs in place, without bad-block
 // skipping, and reads back (boards/README.md, "A UBI board's flash").
 //

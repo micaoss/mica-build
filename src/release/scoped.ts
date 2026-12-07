@@ -361,19 +361,6 @@ export function publishedImage(declared: string, kind: string): boolean {
   return named.length === 0 || named.includes(kind)
 }
 
-/** The access-point secret a composition record says its root carries: (none), development or build-secret
- * (src/rootfs/build.ts). */
-export function apSecretGrade(record: string, name: string): string {
-  const grade = /^#ap-secret\t(.*)$/m.exec(record)?.[1]
-  if (grade === undefined || !['(none)', 'development', 'build-secret'].includes(grade)) die(`${name} records no access-point secret (#ap-secret); it is not a composition of this tree`)
-  return grade
-}
-
-/** Refused: a product published with the development access-point secret, whose labels anyone derives. */
-export function apSecretGate(product: string, grade: string): void {
-  if (grade === 'development') die(`${product} carries its development access-point secret: the build was given no MICA_AP_SECRET_FILE (the CI secret MICA_AP_SECRETS names no ${product}). Its factory access-point key derives from the product name, which anyone can; a published wifi product carries the product secret its labels are derived under`)
-}
-
 export async function collect(product: string, tag: Tag, planFile: string, dir: string, work: string): Promise<void> {
   const out = join(process.env['MICA_RELEASE_PRODUCTS'] || join(REPO_ROOT, '_out/products'), product)
   const line = lockRows(planFile).find(r => r[0] === product)
@@ -433,13 +420,11 @@ export async function collect(product: string, tag: Tag, planFile: string, dir: 
     rows.push(`data\tgce-db.${product}\t${name}\t${shaFile(join(dir, 'assets', name))}`)
   }
   writeFileSync(join(dir, 'rows', `${product}.uncompressed`), uncompressed.map(l => `${l}\n`).join(''))
-  const record = join(out, 'build/rootfs-packages.txt')
   // The notes the build wrote, the release's description on GitHub too (attach).
   if (!existsSync(join(out, 'release-notes.md'))) die(`${out}/release-notes.md does not exist; product-build --release writes it`)
   // Which parts moved against the previous release: a device on it fetches only the objects of the ones that did.
   const parts = partNotes(previous, prevKernel, kernel, kernelSince, prevRootfs, rootfs, rootfsSince)
   writeFileSync(join(dir, 'rows', `${product}.notes.md`), `${readFileSync(join(out, 'release-notes.md'), 'utf8')}${parts.length > 0 ? `\n${parts.map(l => `${l}\n`).join('')}` : ''}`)
-  writeFileSync(join(dir, 'rows', `${product}.ap-secret`), `${apSecretGrade(existsSync(record) ? readFileSync(record, 'utf8') : '', record)}\n`)
   writeFileSync(join(dir, 'rows', `${product}.tsv`), rows.map(l => `${l}\n`).join(''))
   if (!rows.some(r => /^asset\t[^\t]*\tupdate\tfull\t/.test(r))) die(`${product} built no full update package`)
   say(`release: ${product} collected for ${tag.scope}.${tag.release} (generation ${generation})`)
@@ -537,9 +522,6 @@ export async function publish(tag: Tag, dir: string, work: string): Promise<void
     rows.push(...productRows)
     const productRow = productRows.find(r => r[0] === 'product')!
     const generation = productRow[4]!, deployment = productRow[5]!
-    const grade = join(dir, 'rows', `${product}.ap-secret`)
-    if (!existsSync(grade)) die(`${grade} does not exist; scoped-release collect writes it`)
-    apSecretGate(product, readFileSync(grade, 'utf8').trim())
     for (const type of ['image', 'update'] as const) {
       const layers: BundleLayer[] = []
       for (const [, , , kind = '', name = '', sha = ''] of productRows.filter(r => r[0] === 'asset' && r[1] === product && r[2] === type)) {

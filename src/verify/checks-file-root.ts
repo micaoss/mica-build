@@ -1,5 +1,5 @@
 import { partitionOf } from '../image/file-layout.ts'
-import { SECRET_MIN_BYTES, secretBytes, SOURCES } from '../product/device-code.ts'
+import { SOURCES } from '../product/device-code.ts'
 import { lstatSync, readFileSync, readdirSync } from 'node:fs'
 import type { Board } from './board.ts'
 import type { CheckCase, ImageContext } from './checks.ts'
@@ -517,25 +517,14 @@ export const ROOT_CHECKS: readonly CheckCase[] = [
     },
   },
   {
-    // The product secret the factory access-point key is derived under: present, root's alone, long enough for micad
-    // to use. On a factory image the mode and owner are the ones squashfs carries, as factory-shadow-mode reads them.
-    id: 'file-root-ap-secret', features: ['wifi'], shell: { pass: 'is the product\'s access-point secret, 0600 root:root' },
+    // No access-point secret in the root: micad generates each device's factory access-point key on its STATE
+    // (mica-core 0.0.11), so a published root holds nothing a label could be derived from.
+    id: 'file-root-no-ap-secret', shell: { pass: 'the root carries no access-point secret' },
     run: async (ctx) => {
       const root = await packedRoot(ctx)
-      const fail = (reason: string) => [verdict('file-root-ap-secret', false, `${AP_SECRET} ${reason}; micad derives no factory access-point key and falls back to a random one the label does not show`)]
-      const st = entry(root, AP_SECRET)
-      if (st === undefined || !st.isFile()) return fail('is not a regular file in the image')
-      let mode = (st.mode & 0o7777).toString(8), owner = `${st.uid}:${st.gid}`
-      if (ctx.packedRootfs !== undefined) {
-        const listing = await ctx.tools.run(['unsquashfs', '-lln', ctx.packedRootfs, AP_SECRET.slice(1)], { context: `reading packed metadata for ${AP_SECRET}` })
-        const match = /^(-[rwxSt-]{9})\s+(\d+)\/(\d+)\s+/.exec(listing.stdout.split('\n').find(l => l.endsWith(`squashfs-root${AP_SECRET}`)) ?? '')
-        mode = match?.[1] === '-rw-------' ? '600' : (match?.[1] ?? 'none')
-        owner = match === null ? 'none' : `${match[2]}:${match[3]}`
-      }
-      if (mode !== '600' || owner !== '0:0') return fail(`is mode ${mode} owner ${owner}, expected 600 and 0:0`)
-      try { secretBytes(readFileSync(pathInRoot(root, AP_SECRET)), AP_SECRET) }
-      catch { return fail(`holds fewer than ${SECRET_MIN_BYTES} bytes`) }
-      return [verdict('file-root-ap-secret', true, `${AP_SECRET} is the product's access-point secret, 0600 root:root`)]
+      return entry(root, AP_SECRET) === undefined
+        ? [verdict('file-root-no-ap-secret', true, 'the root carries no access-point secret')]
+        : [verdict('file-root-no-ap-secret', false, `${AP_SECRET} is in the root; micad generates the factory access-point key per device, and a secret in a published root is everyone's`)]
     },
   },
   {

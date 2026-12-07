@@ -336,27 +336,12 @@ test('the device code source is one line naming a source micad reads', async () 
   expect(await f.check('file-root-device-code')).toBe('fail')
 })
 
-test('the access-point secret is 0600 root:root and at least 32 bytes, in the tree and as squashfs packs it', async () => {
+test('no access-point secret in the root: micad generates the factory key per device (mica-core 0.0.11)', async () => {
   const f = fixture()
-  expect(await f.check('file-root-ap-secret')).toBe('fail')
+  expect(await f.check('file-root-no-ap-secret')).toBe('pass')
   f.file('/usr/share/mica/ap-secret', `${'k'.repeat(32)}\n`)
-  chownSync(join(f.root, 'usr/share/mica/ap-secret'), 0, 0)
-  chmodSync(join(f.root, 'usr/share/mica/ap-secret'), 0o644)
-  expect((await f.checkResult('file-root-ap-secret')).message).toContain('is mode 644 owner 0:0')
-  chmodSync(join(f.root, 'usr/share/mica/ap-secret'), 0o600)
-  expect(await f.check('file-root-ap-secret')).toBe('pass')
-  chownSync(join(f.root, 'usr/share/mica/ap-secret'), 1000, 1000)
-  expect(await f.check('file-root-ap-secret')).toBe('fail')
-  // A factory image: the mode and owner squashfs carries, whatever unpacking left.
-  const packed = (line: string) => ROOT_CHECKS.find(c => c.id === 'file-root-ap-secret')!.run({ board: loadBoard(boardEnvPath('cx3576')), product: { ...EVERY_FEATURE }, image: 'fixture',
-    packedRootfs: '/image/rootfs.squashfs', workDir: f.root, outDir: f.root, unpackRoot: async () => f.root,
-    tools: { ...NO_TOOLS, run: async (argv: readonly string[]) => ({ argv, code: 0, stdout: `${line} squashfs-root/usr/share/mica/ap-secret\n`, stderr: '' }) } as typeof NO_TOOLS })
-  expect((await packed('-rw------- 0/0 33 2026-10-21 00:00'))[0]!.verdict).toBe('pass')
-  expect((await packed('-rw-r--r-- 0/0 33 2026-10-21 00:00'))[0]!.verdict).toBe('fail')
-  chownSync(join(f.root, 'usr/share/mica/ap-secret'), 0, 0)
-  f.file('/usr/share/mica/ap-secret', `${'k'.repeat(31)}\n`)
-  chmodSync(join(f.root, 'usr/share/mica/ap-secret'), 0o600)
-  expect((await f.checkResult('file-root-ap-secret')).message).toContain('holds fewer than 32 bytes')
+  expect(await f.check('file-root-no-ap-secret')).toBe('fail')
+  expect((await f.checkResult('file-root-no-ap-secret')).message).toContain('/usr/share/mica/ap-secret is in the root')
 })
 
 test('OpenRC\'s DATA policy: a gpt board\'s DATA partition grown by its identities, a ubi board\'s UBI volume grown by nothing', async () => {

@@ -10,9 +10,8 @@
 # bundle's tar (actions/attest-build-provenance, the job's OIDC token) and uploads it. The assemble job is the one
 # job given the release keys: it checks the attestation (reported, never enforced, until step 2e), assembles the
 # bundle (`product-build --assemble`, which refuses a bundle that differs from its record before it opens a key),
-# verifies and boots the signed product, and collects it. A product with the wifi feature composes its
-# access-point secret into its root, so its bundle is secret material: the assemble job builds it in one call, and
-# no bundle job ever holds a secret (bundle.json and the attestation are still written there).
+# verifies and boots the signed product, and collects it. Every product takes this split: no root carries a
+# secret (micad generates the access-point key per device).
 #
 # SIGNING. The private keys are the repository secrets MICA_RELEASE_VERITY_KEY, MICA_RELEASE_BOOT_KEY,
 # MICA_RELEASE_UPDATES_KEY and MICA_RELEASE_MODULE_KEY, their public halves the repository variables
@@ -89,9 +88,6 @@ on:
         required: true
       MICA_RELEASE_MODULE_KEY:
         required: true
-      # The products' access-point secrets, one line each: <product> <the secret, base64>.
-      MICA_AP_SECRETS:
-        required: false
       # The local build inputs of the boards' flash, one line each: <VARIABLE> <the file, base64>.
       MICA_FLASH_INPUTS:
         required: false
@@ -104,7 +100,7 @@ env:
   MICA_VERIFY_CONTAINER: "1"
 
 jobs:
-  # Everything up to the first signature, with no secret: the bundle of a product without the wifi feature.
+  # Everything up to the first signature, with no secret: the product's bundle.
   bundle:
     runs-on: ${{ inputs.runner }}
     permissions:
@@ -112,7 +108,6 @@ jobs:
       id-token: write
       attestations: write
     outputs:
-      split: ${{ steps.mode.outputs.split }}
       attested: ${{ steps.attest.outcome == 'success' }}
     steps:
       - name: The caller's inputs
@@ -149,25 +144,11 @@ jobs:
           board: ${{ inputs.board }}
           arch: ${{ inputs.arch }}
           built: ${{ inputs.built }}
-      # A wifi product's root holds its access-point secret (src/rootfs/build.ts), so its bundle is secret material
-      # and the assemble job composes it; keyed on the product's features, never on a board.
-      - name: Where ${{ inputs.product }} is composed
-        id: mode
-        env:
-          PRODUCT: ${{ inputs.product }}
-        run: |
-          set -euo pipefail
-          features="$(bash bin/bun.sh src/cli.ts product "${PRODUCT}" | sed -n 's/^FEATURES="\(.*\)"$/\1/p')"
-          case " ${features} " in
-            *" wifi "*) echo "split=false" >>"$GITHUB_OUTPUT"
-              echo "${PRODUCT}: wifi, its bundle holds the access-point secret; composed in the assemble job" >>"$GITHUB_STEP_SUMMARY" ;;
-            *) echo "split=true" >>"$GITHUB_OUTPUT" ;;
-          esac
       # A released image carries the published core set of the general channel as its seed (src/release/core.ts),
       # so a core release (release-core.yml) comes before a channel's first product release. Without release
       # history the build signs the pinned components as its own set.
       - name: The seed core set, the newest published one of the general channel
-        if: inputs.history == 'github' && steps.mode.outputs.split == 'true'
+        if: inputs.history == 'github'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -175,7 +156,6 @@ jobs:
           bash bin/bun.sh src/cli.ts core-release seed "${{ inputs.arch }}" "$GITHUB_WORKSPACE/_out/seed-core-set"
           echo "MICA_SEED_CORE_SET=$GITHUB_WORKSPACE/_out/seed-core-set" >>"$GITHUB_ENV"
       - name: The bundle of ${{ inputs.product }} for ${{ inputs.tag }}
-        if: steps.mode.outputs.split == 'true'
         env:
           TAG: ${{ inputs.tag }}
           PRODUCT: ${{ inputs.product }}
@@ -190,28 +170,24 @@ jobs:
       # job goes on, and the assemble job reports it.
       - name: Attest the bundle
         id: attest
-        if: steps.mode.outputs.split == 'true'
         continue-on-error: true
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: _out/bundle-${{ inputs.product }}.tar
       - name: Whether the bundle is attested
-        if: steps.mode.outputs.split == 'true'
         env:
           OUTCOME: ${{ steps.attest.outcome }}
           URL: ${{ steps.attest.outputs.attestation-url }}
         run: |
           if [ "$OUTCOME" = success ]; then echo "bundle attested: $URL"; else echo "bundle not attested (the attestation step: $OUTCOME)"; fi | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
-        if: steps.mode.outputs.split == 'true'
         with:
           name: bundle-${{ inputs.product }}
           path: _out/bundle-${{ inputs.product }}.tar
           if-no-files-found: error
           retention-days: 1
           overwrite: true
-  # The one job with the release keys: the bundle assembled and signed (or, for a wifi product, built in one call),
-  # verified, booted and collected.
+  # The one job with the release keys: the bundle assembled and signed, verified, booted and collected.
   assemble:
     needs: bundle
     permissions:
@@ -256,28 +232,6 @@ jobs:
           board: ${{ inputs.board }}
           arch: ${{ inputs.arch }}
           built: ${{ inputs.built }}
-      # The secret a wifi product's factory access-point key is derived under (src/rootfs/build.ts), from the
-      # MICA_AP_SECRETS line naming the product. A build without one takes the product's development secret,
-      # which a push may and a release may not carry (src/release/scoped.ts publish refuses it); a release
-      # stops here rather than after its build.
-      - name: The access-point secret of ${{ inputs.product }}
-        env:
-          AP_SECRETS: ${{ secrets.MICA_AP_SECRETS }}
-          PRODUCT: ${{ inputs.product }}
-        run: |
-          set -euo pipefail
-          umask 077
-          secret="$(printf '%s\n' "${AP_SECRETS}" | awk -v p="${PRODUCT}" '$1 == p { print $2 }')"
-          if [ -n "${secret}" ]; then
-            mkdir -p "$GITHUB_WORKSPACE/_out/release-signing"
-            printf '%s' "${secret}" | base64 -d >"$GITHUB_WORKSPACE/_out/release-signing/ap-secret"
-            echo "MICA_AP_SECRET_FILE=$GITHUB_WORKSPACE/_out/release-signing/ap-secret" >>"$GITHUB_ENV"
-          elif ${{ inputs.upload }}; then
-            features="$(bash bin/bun.sh src/cli.ts product "${PRODUCT}" | sed -n 's/^FEATURES="\(.*\)"$/\1/p')"
-            case " ${features} " in
-              *" wifi "*) echo "error: MICA_AP_SECRETS names no ${PRODUCT}; a released wifi product carries its product secret, the one its labels are derived under" >&2; exit 1 ;;
-            esac
-          fi
       # The local build inputs of a ubi board's flash (flash.tsv input:<VARIABLE>:<sha256>, src/image/flash-image.ts),
       # each from the MICA_FLASH_INPUTS line naming its variable. One it does not name stays unset (the next step);
       # flash.tsv's sha256 holds the bytes either way. A secret holds 48 KB at most, so a larger input does not
@@ -354,19 +308,8 @@ jobs:
           set -euo pipefail
           bash bin/bun.sh src/cli.ts scoped-release previous-root "${{ inputs.product }}" _out/plan/plan.tsv "$GITHUB_WORKSPACE/_out/previous-root"
           echo "MICA_PREVIOUS_ROOT=$GITHUB_WORKSPACE/_out/previous-root" >>"$GITHUB_ENV"
-      # A released image carries the published core set of the general channel as its seed (src/release/core.ts),
-      # so a core release (release-core.yml) comes before a channel's first product release. Without release
-      # history the build signs the pinned components as its own set.
-      - name: The seed core set, the newest published one of the general channel
-        if: inputs.history == 'github' && needs.bundle.outputs.split != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          bash bin/bun.sh src/cli.ts core-release seed "${{ inputs.arch }}" "$GITHUB_WORKSPACE/_out/seed-core-set"
-          echo "MICA_SEED_CORE_SET=$GITHUB_WORKSPACE/_out/seed-core-set" >>"$GITHUB_ENV"
       - uses: actions/download-artifact@v8
-        if: needs.bundle.outputs.split == 'true' && steps.inputs.outputs.skip != 'true'
+        if: steps.inputs.outputs.skip != 'true'
         with:
           name: bundle-${{ inputs.product }}
           path: ${{ github.workspace }}/_out/bundle-in
@@ -374,7 +317,7 @@ jobs:
       # reported in the job summary, never enforced (step 2e enforces it). checkBundle, inside --assemble, is the
       # gate before any key.
       - name: The bundle's attestation
-        if: needs.bundle.outputs.split == 'true' && steps.inputs.outputs.skip != 'true'
+        if: steps.inputs.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PRODUCT: ${{ inputs.product }}
@@ -395,21 +338,15 @@ jobs:
       - name: Build ${{ inputs.product }} as release ${{ inputs.tag }}
         if: steps.inputs.outputs.skip != 'true'
         env:
-          TAG: ${{ inputs.tag }}
           PRODUCT: ${{ inputs.product }}
-          SPLIT: ${{ needs.bundle.outputs.split }}
           # The build reads the earlier releases' locks to reuse a board's components (src/pool/registry.ts); the
           # token lifts the anonymous API limit every job on the runner's address shares.
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ "$SPLIT" = true ]; then
-            mkdir -p _out/bundle
-            tar -C _out/bundle -xf "_out/bundle-in/bundle-${PRODUCT}.tar"
-            bash bin/bun.sh src/cli.ts product-build "${PRODUCT}" --generation "$GENERATION" --assemble "$GITHUB_WORKSPACE/_out/bundle/${PRODUCT}"
-          else
-            bash bin/bun.sh src/cli.ts product-build "${PRODUCT}" --release "${TAG##*.}" --generation "$GENERATION"
-          fi
+          mkdir -p _out/bundle
+          tar -C _out/bundle -xf "_out/bundle-in/bundle-${PRODUCT}.tar"
+          bash bin/bun.sh src/cli.ts product-build "${PRODUCT}" --generation "$GENERATION" --assemble "$GITHUB_WORKSPACE/_out/bundle/${PRODUCT}"
       - name: Verify its image against the contract
         if: steps.inputs.outputs.skip != 'true'
         run: bash bin/bun.sh src/cli.ts product-build "${{ inputs.product }}" --verify
@@ -417,7 +354,7 @@ jobs:
       # generation above the released one); assembly read none of it, and the bundle job fetched it, so it is
       # fetched here, after the assembly, for them.
       - name: The pool the suites build their updates from
-        if: needs.bundle.outputs.split == 'true' && steps.inputs.outputs.skip != 'true'
+        if: steps.inputs.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash bin/bun.sh src/cli.ts pool fetch --arch "${{ inputs.arch }}"
@@ -544,7 +481,7 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          rm -f _out/release-signing/*/signer.key.pem _out/release-signing/ap-secret
+          rm -f _out/release-signing/*/signer.key.pem
           rm -rf _out/release-signing/flash-inputs
       - name: Its release files and rows
         if: steps.inputs.outputs.skip != 'true'

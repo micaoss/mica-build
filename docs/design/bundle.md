@@ -26,7 +26,7 @@ component directories are the prepared directories of step 2b (`components <kind
 | `lifecycle/` | the pinned lifecycle executables; the boot image embeds `mica-runkit` | the lifecycle pool |
 | `root/` | the composed squashfs with its verity tree and geometry, its manifest and content digest | `components root --prepare` |
 | `rootfs-inputs.txt` | the root's inputs digest, which reuses a previous release's root | the compose |
-| `release-inputs/` | `rootfs-report.runtime.json`, the composition record `rootfs-packages.txt` (its access-point secret grade, never the secret) and the public metadata baked into the root (`meta/`), for a release's notes, gate and collection | the compose |
+| `release-inputs/` | `rootfs-report.runtime.json`, the composition record `rootfs-packages.txt` and the public metadata baked into the root (`meta/`), for a release's notes, gate and collection | the compose |
 | `core-set/` | the pool's core components to be signed; or `seed/`: the published, already signed set a release seeds with | `components core-set --prepare`, MICA_SEED_CORE_SET |
 | `kernel/` | `modules.tar` (unsigned), the radio firmware with regdb, `config`, `trusted-keys.pem`, and `input/`: the kernel image, `cmdline`, `os-release`, `kernel.release`, `mica-runkit`, the FIT inputs | `components kernel --prepare` |
 | `firmware/` | a FIT board's loader, or nothing but the record's parameters (a UEFI board's systemd-boot is signed at assembly) | `components firmware --prepare` |
@@ -50,7 +50,7 @@ Canonical JSON (`canonicalJson`, src/image/components.ts), schema `mica/bundle/v
 | `release` | the release name of a `--release` build, else empty; assembly runs the release |
 | `sourceDateEpoch` | the SOURCE_DATE_EPOCH every reproducible step ran at |
 | `grade` | `development` (a GENERATED signing workspace) or `release` |
-| `secretMaterial` | `true` when the bundle holds secret material: a wifi product's root carries its access-point secret (section 6) |
+| `secretMaterial` | always `false`: no root carries a secret (micad generates the access-point key per device, section 6) |
 | `trust` | the sha256 of each public certificate and key the bundle was built against: `verity`, `boot`, `updates` (`updates/public.key`), and `module` for a kernel that signs its modules |
 | `locks` | the sha256 of each file under `locks/` (the board's `board.lock` and the platform release join in P0 and step 3) |
 | `boardFiles` | the sha256 of each fetched board file assembly reads: `board.env`, `images.tsv`, `layout.tsv`, `flash.tsv`, the product's `layout-<storage>.tsv` |
@@ -118,7 +118,7 @@ re-checks each scheme and names any that is not.
 ## 5. What does not change
 
 - The plain `product-build <p>` stays the release path until step 2d, and stays the same bytes after.
-- The release gate (the development-grade refusal, the AP secret grade, the version guard, the generation rules)
+- The release gate (the development-grade refusal, the version guard, the generation rules)
   runs at assembly, the only half with keys.
 - `--bundle` opens nothing under MICA_SIGNING_OUTPUT except the public certificates and `updates/public.key`, and
   the GENERATED marker; of MICA_MODULE_SIGNING, only the certificate. Step 2c's proof runs it against a workspace
@@ -128,11 +128,9 @@ re-checks each scheme and names any that is not.
 
 ## 6. Open points
 
-- **The access-point secret.** The compose writes a wifi product's AP secret into its root (MICA_AP_SECRET_FILE).
-  A bundle of such a product is therefore secret material, and its record says so (`secretMaterial: true`); it is
-  never a public artifact. Step 2d composes a wifi product in the assemble job (section 7). The secret is also
-  readable from the root of a published wifi image; where it lives is mica-core's question, and once the root
-  carries none, wifi products take the split like any other.
+- **The access-point secret.** Closed with core 0.0.11: micad generates the factory access-point key per device,
+  no root carries a secret (the verify check `file-root-no-ap-secret`), and wifi products take the split like any
+  other.
 - **The spec's home.** mica-build-tools/docs/spec owns specifications. This document moves there after step 2c
   proves it, through that lane; it stays here until then.
 - **Board bundles (r3-M).** In r3-M the board repository builds `kernel/`, `loader/` and the board package, and
@@ -154,9 +152,8 @@ two jobs:
   `--verify`; the boot suites, which sign the updates they apply with the release keys; then the private keys and
   secrets are removed from the runner's disk before the release files are collected.
 
-A product with the wifi feature skips the bundle job's build: the assemble job builds it in one call (the plain
-call: bundle then assemble), with its AP secret. The previous root, the generation, the plan and the release gate
-are assembly's; the seed core set is put into the bundle.
+Every product takes both jobs. The previous root, the generation, the plan and the release gate are assembly's; the
+seed core set is put into the bundle.
 
 A release's runtime report (`release/rootfs-report.runtime.json`) records the compose's work tree with its mtimes,
 so two composes of one tree differ in it and in the release files that embed its digest (`manifest.json`,

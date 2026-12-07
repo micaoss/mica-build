@@ -22,7 +22,8 @@ export interface BundleRecord {
   release: string
   sourceDateEpoch: number
   grade: Grade
-  /** The compose wrote a secret into the root: a wifi product's access-point secret (src/rootfs/build.ts). */
+  /** The bundle holds secret material. Always false: no root carries a secret (micad generates the access-point key
+   * per device), and the bundle job is given none. */
   secretMaterial: boolean
   /** sha256 of each public certificate and key the bundle was built against. */
   trust: Record<string, string>

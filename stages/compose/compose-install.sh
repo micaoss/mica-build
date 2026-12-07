@@ -280,13 +280,9 @@ grep -q '^ID=mica$' /usr/lib/os-release ||
     fail "/usr/lib/os-release does not say ID=mica after the composition wrote it"
 echo "compose: identity $(sed -n 's/^PRETTY_NAME=//p' /usr/lib/os-release)"
 
-# Where the device reads its code, and on a wifi product the secret its factory
-# access-point key is derived under (src/rootfs/build.ts stages both;
-# mica-core:docs/factory-ap-key.md). The secret is micad's alone: root, 0600.
+# Where the device reads its code (src/rootfs/build.ts stages it;
+# mica-core:docs/factory-ap-key.md).
 install -D -m 0644 /mica-compose/device-code.conf /usr/share/mica/device-code.conf
-if [ -e /mica-compose/ap-secret ]; then
-    install -D -m 0600 -o 0 -g 0 /mica-compose/ap-secret /usr/share/mica/ap-secret
-fi
 
 # An encrypted DATA (src/rootfs/build.ts stages the marker; mica-core W1). The runkit opens mica-data and mounts
 # it at /mnt/data before the root, and the root keeps that mount. So the root's fstab names no DATA: the root has

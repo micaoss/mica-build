@@ -91,8 +91,8 @@ export function releaseNotes(release: string, name: string, board: string, profi
   const lines: string[] = []
   if (words(features).includes('micad')) lines.push('- No fallback DNS: a site whose router hands out no DNS resolves nothing.')
   if (words(features).includes('wifi')) {
-    lines.push('- The factory access point is on: SSID `mica-XXXX` and the key printed on the device\'s label, with its device code.')
-    lines.push('- The label\'s key stays the access point\'s until a key is set on the console\'s Wi-Fi page (`wifi.ap.psk`); claiming the device does not change it.')
+    lines.push('- The factory access point is on: SSID `mica-XXXX`, printed on the device\'s label with its device code, and a key the device draws at first boot and shows on its console\'s login prompt until the claim. No label carries the key.')
+    lines.push('- A claimed device runs its access point only on a key set by the user (`wifi.ap.psk`): claimed without one, the access point stops until a key is set, and a claim made over the access point must set one.')
   }
   if (words(features).includes('micad'))
     lines.push(claim === 'off' ? '- Claiming the device does not ask for its device code.' : '- Claiming the device asks for its device code, printed on its label.')
@@ -475,8 +475,7 @@ export async function build(o: Options): Promise<void> {
     // The release's inputs out of the composition: its runtime report and the public metadata baked into the root.
     mkdirSync(join(bundleDir, 'release-inputs'))
     copyFileSync(join(out, 'build/rootfs-report.runtime.json'), join(bundleDir, 'release-inputs/rootfs-report.runtime.json'))
-    // The composition record, which a release's collection reads for the root's access-point secret grade
-    // (src/release/scoped.ts): the grade, never the secret.
+    // The composition record, which the assembly hands back to the product's build directory.
     copyFileSync(join(out, 'build/rootfs-packages.txt'), join(bundleDir, 'release-inputs/rootfs-packages.txt'))
     cpSync(join(out, 'build/compose/meta-public/usr/share/mica/meta'), join(bundleDir, 'release-inputs/meta'), { recursive: true })
     // THE SEED CORE SET, the device's first: the published set handed in, held to this product's features on the root
@@ -504,8 +503,8 @@ export async function build(o: Options): Promise<void> {
       cli(['components', 'firmware', '--prepare', '--board', p.board, ...layoutArgs, '--out', join(bundleDir, 'firmware'), '--version', version])
     }
     const written = writeBundleRecord(bundleDir, { product: o.name, board: p.board, arch: p.arch, profile: p.profile, version, release, sourceDateEpoch: SOURCE_DATE_EPOCH,
-      grade: gradeOf(signing), secretMaterial: words(p.features).includes('wifi'), trust: trust(), locks: treeDigests(REPO_ROOT, 'locks'), boardFiles: boardFiles(), tools: { packager: tools } })
-    say(`bundle ${bundleDir}: ${written.files.length} files${written.secretMaterial ? '; it holds secret material (the access-point secret in the root)' : ''}`)
+      grade: gradeOf(signing), secretMaterial: false, trust: trust(), locks: treeDigests(REPO_ROOT, 'locks'), boardFiles: boardFiles(), tools: { packager: tools } })
+    say(`bundle ${bundleDir}: ${written.files.length} files`)
     if (split?.step === 'bundle') return
   }
 

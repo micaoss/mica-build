@@ -1,14 +1,13 @@
-// The device code and the factory access-point key (mica-core:docs/factory-ap-key.md): what micad derives on the
-// device, derived here offline for the label. A board's code source is one fixed name, which product.env declares
-// (DEVICE_CODE_SOURCE) and the composer writes into /usr/share/mica/device-code.conf.
+// The device code and the default SSID (mica-core:docs/factory-ap-key.md): what micad derives on the device, derived
+// here offline for the label. The factory access-point key is not derived: micad generates it per device. A board's
+// code source is one fixed name, which product.env declares (DEVICE_CODE_SOURCE) and the composer writes into
+// /usr/share/mica/device-code.conf.
 //
 //   code  d = SHA-256("mica-device-code-v1" 0x00 source 0x00 raw); the first 50 bits of d as 10 characters of
 //         ALPHABET, then one Luhn mod-32 check character. Printed XXXX-XXXX-XXX; canonical without the dashes.
 //   SSID  s = SHA-256("mica-ssid-v1" 0x00 canonical code); mica- and the first 20 bits of s as 4 characters of
 //         ALPHABET, so the SSID repeats none of the code
-//   PSK   k = HMAC-SHA256(secret, "mica-ap-psk-v1" 0x00 canonical code); the first 16 bytes of k, each % 32, as
-//         characters of ALPHABET
-import { createHash, createHmac } from 'node:crypto'
+import { createHash } from 'node:crypto'
 
 export class DeviceCodeError extends Error {}
 
@@ -18,9 +17,6 @@ export const ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
 /** The sources micad reads a code from. `random`: micad draws the code once and keeps it on DATA (meta/), for a
  * device with no stable serial a label could carry (a cloud instance); nothing derives it offline. */
 export const SOURCES = ['emmc-cid', 'dt-serial', 'dmi-serial', 'dmi-uuid', 'mac', 'random'] as const
-
-/** The shortest product secret micad accepts, in bytes, after one trailing newline is stripped. */
-export const SECRET_MIN_BYTES = 32
 
 const N = ALPHABET.length
 
@@ -71,29 +67,4 @@ export function printed(code: string): string {
 /** The default SSID of a code: mica- and 4 characters of its own hash. */
 export function ssid(code: string): string {
   return `mica-${characters(createHash('sha256').update('mica-ssid-v1\0').update(code).digest(), 4)}`
-}
-
-/** The product secret micad keys on: the file's bytes, one trailing newline stripped; refused when short. */
-export function secretBytes(file: Uint8Array, name: string): Buffer {
-  let bytes = Buffer.from(file)
-  if (bytes.at(-1) === 0x0a) bytes = bytes.subarray(0, -1)
-  if (bytes.length < SECRET_MIN_BYTES) throw new DeviceCodeError(`error: ${name} holds ${bytes.length} byte(s); a product secret is at least ${SECRET_MIN_BYTES}`)
-  return bytes
-}
-
-/** The factory access-point key of a code under a product secret. */
-export function apPsk(secret: Uint8Array, code: string): string {
-  const k = createHmac('sha256', secret).update('mica-ap-psk-v1\0').update(code).digest()
-  return [...k.subarray(0, 16)].map(b => ALPHABET[b % N]).join('')
-}
-
-/** The Wi-Fi QR payload a phone joins from. Neither the SSID nor the key carries a character the format escapes. */
-export function qrPayload(name: string, psk: string): string {
-  return `WIFI:T:WPA;S:${name};P:${psk};;`
-}
-
-/** The development secret of a product: public, derived from its name, for a build given no secret. publish refuses
- * a wifi product carrying it (src/release/scoped.ts). */
-export function developmentSecret(product: string): Buffer {
-  return createHash('sha256').update('mica-development-ap-secret-v1\0').update(product).digest()
 }

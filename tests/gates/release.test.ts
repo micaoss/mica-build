@@ -205,12 +205,12 @@ writeFileSync(join(OUT, 'deployments/1.json'), envelope(payload, updatesKey))
 const PREVIOUS_ARCHIVE = join(PREVIOUS, 'mica-uefi-x64.basic-20260927-1422.micaupd')
 const receipt = (generation: number) => writeFileSync(join(OUT, 'receipt.txt'), `release 20260928-0000\ngeneration ${generation}\n`)
 receipt(1)
-// The build's notes and its composition record, which names the access-point secret the root carries.
+// The build's notes and its composition record.
 writeFileSync(join(OUT, 'release-notes.md'), '# Mica OS 20260928-0000\n\nProduct uefi-x64.basic (board uefi-x64, profile prod), development channel.\n')
 mkdirSync(join(OUT, 'build'), { recursive: true })
 // The root's inputs digest, which the build writes beside its components.
 writeFileSync(join(OUT, 'rootfs-inputs.txt'), `${INPUTS}\n`)
-writeFileSync(join(OUT, 'build/rootfs-packages.txt'), '#product\tuefi-x64.basic\n#factory-seeded\t0\n#ap-secret\t(none)\n')
+writeFileSync(join(OUT, 'build/rootfs-packages.txt'), '#product\tuefi-x64.basic\n#factory-seeded\t0\n')
 // A flash record beside the image, as a ubi board's assembly writes it (src/image/flash-image.ts).
 mkdirSync(join(OUT, 'image'), { recursive: true })
 writeFileSync(join(OUT, 'image/flash.json'), '{"schema":"mica/flash-image/v1","board":"uefi-x64","eraseBlock":131072,"rawBlocks":22,"inputs":[]}\n')
@@ -312,7 +312,6 @@ test('a first release ships only full; the image ships as .img.gz recording its 
     .toEqual([`mica-uefi-x64.basic-20260928-0000.img.gz ${sha(join(first, 'assets/mica-uefi-x64.basic-20260928-0000.img.gz'))}`])
   const img = join(OUT, 'kinds/mica-uefi-x64.basic-20260928-0000.img')
   expect(text(join(first, 'rows/uefi-x64.basic.uncompressed')).trimEnd()).toBe(`disk\t${sha(img)}\t${statSync(img).size}`)
-  expect(text(join(first, 'rows/uefi-x64.basic.ap-secret'))).toBe('(none)\n')
   expect(text(join(first, 'rows/uefi-x64.basic.notes.md'))).toBe(text(join(OUT, 'release-notes.md')))
 })
 
@@ -380,11 +379,6 @@ test('a local registry answers', async () => {
 })
 
 const LOCK = join(DIR, 'mica-build.lock')
-test('publish refuses a product carrying its development access-point secret', () => {
-  writeFileSync(join(DIR, 'rows/uefi-x64.basic.ap-secret'), 'development\n')
-  refuses(release(['publish', 'uefi-x64.basic.20260928-0000', DIR]), 'carries its development access-point secret', 'the development access-point secret')
-  writeFileSync(join(DIR, 'rows/uefi-x64.basic.ap-secret'), '(none)\n')
-})
 test('publish writes a valid mica-build.lock and SHA256SUMS listing only it', () => {
   const r = release(['publish', 'uefi-x64.basic.20260928-0000', DIR])
   expect(r.code, r.all).toBe(0)

@@ -112,13 +112,14 @@ describe('the FIT tools architecture', () => {
 })
 
 describe('the release notes', () => {
-  test('a wifi product keeps the label key until one is set; BLE sets the network only; every micad product, no fallback DNS and a password-gated factory reset', () => {
+  test('a wifi product draws its access-point key on the device and needs the user\'s after the claim; BLE sets the network only; every micad product, no fallback DNS and a password-gated factory reset', () => {
     const wifi = releaseNotes('20261022-1200', 'cx3576.full', 'cx3576', 'prod', 'micad ui ssh containers wifi bluetooth', 'required', 'openssh', 'docker')
     expect(wifi).toStartWith('# Mica OS 20261022-1200\n\nProduct cx3576.full (board cx3576, profile prod), development channel.\n\n')
     expect(wifi).toContain('- No fallback DNS: a site whose router hands out no DNS resolves nothing.\n')
-    expect(wifi).toContain('- The factory access point is on: SSID `mica-XXXX` and the key printed on the device\'s label')
-    expect(wifi).toContain('until a key is set on the console\'s Wi-Fi page (`wifi.ap.psk`); claiming the device does not change it')
-    expect(wifi).not.toContain('the claim sets')
+    expect(wifi).toContain('- The factory access point is on: SSID `mica-XXXX`, printed on the device\'s label with its device code, and a key the device draws at first boot')
+    expect(wifi).toContain('No label carries the key.')
+    expect(wifi).toContain('- A claimed device runs its access point only on a key set by the user (`wifi.ap.psk`)')
+    expect(wifi).not.toContain('key printed on the device\'s label')
     expect(wifi).toContain('- BLE provisioning sets up the network and nothing else')
     expect(wifi).toContain('- A factory reset asks for the administrator password')
     expect(wifi).toContain('- Claiming the device asks for its device code, printed on its label.\n')

@@ -6,7 +6,6 @@ branch of this tree and the image is staged for whoever flashes it. Once the har
 release as usual, this tree relocks to their real releases, and the product is released from that.
 
 ```sh
-MICA_AP_SECRET_FILE=/path/to/ap-secret \
 bin/local-build.sh cx3576.full [--core ../mica-core] [--pkgs ../mica-pkgs] [--podman ../mica-podman] \
     [--docker ../mica-docker] [--base ../mica-system-base] [--env ../mica-build-env] [--tools ../mica-build-tools] \
     [--build] [--no-gates] [--handover <name>] [--publish-test] [--generation <g>]
