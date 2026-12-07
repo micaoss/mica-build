@@ -3,7 +3,7 @@
 #
 # A CHANGE IS CHECKED WHERE IT LANDS (the scope job): a path under
 # boards/<board>/ (its products included) touches that board, and any other path the shared engine, which the representative pair
-# uefi-x64 (UEFI, amd64) and cx3576 (FIT, arm64) stands for. The products are
+# uefi-x64 (UEFI, amd64) and s905x5m (FIT, arm64) stands for. The products are
 # composed for the touched boards only. The schedule and a manual run touch
 # every board and add the release rehearsal of every release-target board; a
 # release rehearses its own board. A shared change that breaks another board
@@ -109,12 +109,12 @@ jobs:
             case "${path}" in
               boards/*/*) b="$(cut -d/ -f2 <<<"${path}")" ;;
             esac
-            case " ${all} " in *" ${b} "*) [ -n "${b}" ] || b="uefi-x64 cx3576" ;; *) b="uefi-x64 cx3576" ;; esac
+            case " ${all} " in *" ${b} "*) [ -n "${b}" ] || b="uefi-x64 s905x5m" ;; *) b="uefi-x64 s905x5m" ;; esac
             echo "${path}: ${b}"
             touched="${touched} ${b}"
           done < <(git diff --name-only "${base}" HEAD)
           boards="$(tr ' ' '\n' <<<"${touched}" | grep . | sort -u | tr '\n' ' ' || true)"
-          [ -n "${boards}" ] || boards="uefi-x64 cx3576"
+          [ -n "${boards}" ] || boards="uefi-x64 s905x5m"
           echo "boards=${boards% }" >>"$GITHUB_OUTPUT"
           echo "touched: ${boards}"
 

@@ -7,6 +7,7 @@
 # `required = "conf"`, and drive U-Boot's own bootm over it -- valid, unsigned,
 # wrong key, and one modified payload at a time.
 set -euo pipefail
+KERNEL_IN="${1:?the board kernel}"; DTB_IN="${2:?the board DTB}"
 W=/w/fit; rm -rf "${W}"; mkdir -p "${W}/keys"; cd "${W}"
 
 echo "== 1. two RSA-2048 FIT signing keys: one the control FDT will trust, one it will not"
@@ -16,7 +17,7 @@ for k in micadev other; do
         -subj "/O=mica development/CN=mica development FIT ${k}" 2>/dev/null
 done
 
-echo "== 2. payloads: a slice of the real cx3576 kernel, the real DTB, an initramfs"
+echo "== 2. payloads: a slice of the board's real kernel, its real DTB, an initramfs"
 dd if="${KERNEL_IN}" of=kernel.bin bs=1M count=4 status=none
 cp "${DTB_IN}" board.dtb
 dd if=/dev/urandom of=initrd.img bs=1M count=1 status=none

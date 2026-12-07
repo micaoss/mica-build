@@ -18,24 +18,31 @@
 # board's own control FDT takes the key.
 #
 #   bash tests/suites/signed-boot-lab/images.sh --uboot
-#   bash tests/suites/signed-boot-lab/fit-sandbox.sh \
-#       [--kernel _out/boards/cx3576/kernel/dev/Image] \
-#       [--dtb _out/boards/cx3576/kernel/dev/rk3576-src.dtb]
+#   bash tests/suites/signed-boot-lab/fit-sandbox.sh [--board <a FIT board, default s905x5m>] \
+#       [--kernel <file, default the board's development Image>] \
+#       [--dtb <file, default the board's development FIT_DTB>]
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 lab_require_image "${UBOOT_IMAGE}"
 
-KERNEL="${REPO_ROOT}/_out/boards/cx3576/kernel/dev/Image"
-DTB="${REPO_ROOT}/_out/boards/cx3576/kernel/dev/rk3576-src.dtb"
+BOARD=s905x5m; KERNEL=""; DTB=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --board)  BOARD="${2:?--board takes a board}"; shift 2 ;;
         --kernel) KERNEL="${2:?--kernel takes a file}"; shift 2 ;;
         --dtb)    DTB="${2:?--dtb takes a file}"; shift 2 ;;
         *) echo "error: '$1' is not an option this script takes" >&2; exit 2 ;;
     esac
 done
+# The board's facts, not its name: a FIT board's kernel is kernel/dev/Image and its DTB the one FIT_DTB names.
+facts="${REPO_ROOT}/boards/${BOARD}/board.env"
+[ -f "${facts}" ] || { echo "error: ${BOARD} is not a board of this tree" >&2; exit 2; }
+[ "$(sed -n 's/^BOOT_BACKEND=//p' "${facts}")" = uboot-fit ] || { echo "error: ${BOARD} boots no FIT" >&2; exit 2; }
+fit_dtb="$(sed -n 's/^FIT_DTB=//p' "${facts}")"
+[ -n "${KERNEL}" ] || KERNEL="${REPO_ROOT}/_out/boards/${BOARD}/kernel/dev/Image"
+[ -n "${DTB}" ] || DTB="${REPO_ROOT}/_out/boards/${BOARD}/kernel/dev/${fit_dtb}"
 for f in "${KERNEL}" "${DTB}"; do
-    [ -s "${f}" ] || { echo "error: ${f} does not exist; build the board kernel first: make cx3576-kernel" >&2; exit 1; }
+    [ -s "${f}" ] || { echo "error: ${f} does not exist; build the board kernel first: make ${BOARD}-kernel" >&2; exit 1; }
 done
 
 mkdir -p "${LAB_WORK}"

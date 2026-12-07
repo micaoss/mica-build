@@ -38,7 +38,7 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 [ -n "${ARCH}" ] && [ -n "${KERNEL}" ] || { echo "error: --arch and --kernel are both required" >&2; exit 2; }
-[ -s "${KERNEL}" ] || { echo "error: ${KERNEL} does not exist; build it first (make uefi-x64-kernel, make uefi-arm64-kernel, make cx3576-kernel)" >&2; exit 2; }
+[ -s "${KERNEL}" ] || { echo "error: ${KERNEL} does not exist; build it first (make <board>-kernel)" >&2; exit 2; }
 
 mkdir -p "${LAB_WORK}"
 bash "${LAB_DIR}/prepare-payload.sh"
