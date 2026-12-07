@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { canonicalJson, componentId } from '../image/components.ts'
 import { cut } from '../release/chunks.ts'
-import { API, DOWNLOAD, imageId, latest, NAMESPACE, plan, publish, SITE, stableName, updateTree, type Plan } from './test-publish.ts'
+import { API, DOWNLOAD, flashInputsOf, imageId, latest, NAMESPACE, plan, publish, SITE, stableName, updateTree, type Plan } from './test-publish.ts'
 
 const work = mkdtempSync(join(tmpdir(), 'test-publish-'))
 afterAll(() => rmSync(work, { recursive: true, force: true }))
@@ -161,6 +161,27 @@ describe('the plan', () => {
     await expect(plan(handover('missing', without, files), known)).rejects.toThrow('does not exist')
     await expect(plan(handover('unknown', files), () => false)).rejects.toThrow('is no product of this tree')
     await expect(plan(handover('two', { ...files, 'mica-cx3576.full-0.0.1+git111111-1.img.gz': 'other' }), known)).rejects.toThrow('more than one build')
+  })
+
+  test('a full image whose flash holds a local build input (a vendor region) is refused; its update archive alone is not', async () => {
+    const vendor = () => ['vendor (MICA_SSD202D_VENDOR_FILE)']
+    await expect(plan(handover('vendor-image', files), known, vendor)).rejects.toThrow('its image holds the local build input vendor (MICA_SSD202D_VENDOR_FILE)')
+    const alone = await plan(handover('vendor-update', { [`${IMG}.micaupd`]: 'archive', 'verify.log': 'RESULT: PASS\n' }), known, vendor)
+    expect(alone.update?.name).toBe(`${IMG}.micaupd`)
+    expect(alone.files.map(f => f.name)).toEqual(['verify.log', 'SHA256SUMS'])
+  })
+
+  test('a flash record in the hand-over that names an input refuses the image too, whatever the tree says', async () => {
+    const record = JSON.stringify({ schema: 'mica/flash-image/v1', board: 'cx3576', eraseBlock: 131072, rawBlocks: 22, inputs: [{ region: 'vendor', variable: 'MICA_X_VENDOR_FILE', sha256: 'a'.repeat(64) }] })
+    await expect(plan(handover('record', { ...files, [`${IMG}.flash.json`]: record }), known, () => [])).rejects.toThrow('the local build input vendor (MICA_X_VENDOR_FILE)')
+    const empty = JSON.stringify({ schema: 'mica/flash-image/v1', board: 'cx3576', eraseBlock: 131072, rawBlocks: 22, inputs: [] })
+    expect((await plan(handover('record-empty', { ...files, [`${IMG}.flash.json`]: empty }), known, () => [])).product).toBe('cx3576.full')
+  })
+
+  test('the flash inputs of a product come from its board flash.tsv: the ssd202d vendor region, none for a board without one', () => {
+    expect(flashInputsOf('ssd202d.basic')).toEqual(['vendor (MICA_SSD202D_VENDOR_FILE)'])
+    expect(flashInputsOf('qemu-armhf.basic')).toEqual([])
+    expect(flashInputsOf('cx3576.full')).toEqual([])
   })
 })
 

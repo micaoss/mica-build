@@ -26,7 +26,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { canonicalJson, componentId } from '../image/components.ts'
-import { products } from '../product/product.ts'
+import { flashInputs, loadFlashLayout } from '../image/flash-layout.ts'
+import { productBoard, productDir, products } from '../product/product.ts'
 import { archiveObjects, transfer } from '../release/chunks.ts'
 
 export class TestPublishError extends Error {}
@@ -74,8 +75,18 @@ export function latest(p: Plan): { aliases: { name: string, target: string }[], 
   }
 }
 
-/** What a hand-over publishes, every file verified against its SHA256SUMS. */
-export async function plan(dirArg: string, known: (product: string) => boolean = p => products().includes(p)): Promise<Plan> {
+/** The local build inputs of a product's flash (its board's flash.tsv input:<VARIABLE>:<sha256> regions), as
+ * `<region> (<VARIABLE>)`; none for a board without a flash.tsv. */
+export function flashInputsOf(product: string): string[] {
+  const boardDir = resolve(productDir(product), '../..')
+  if (!existsSync(join(boardDir, 'flash.tsv'))) return []
+  return flashInputs(loadFlashLayout(boardDir, productBoard(product))).map(i => `${i.region} (${i.variable})`)
+}
+
+/** What a hand-over publishes, every file verified against its SHA256SUMS. A full image whose flash holds a local
+ * build input -- a vendor's region, not ours to publish -- is refused, by its board's flash.tsv or by a flash record
+ * (flash.json) the hand-over lists; such a hand-over publishes its update archive alone. */
+export async function plan(dirArg: string, known: (product: string) => boolean = p => products().includes(p), inputsOf: (product: string) => string[] = flashInputsOf): Promise<Plan> {
   const dir = resolve(dirArg), sums = join(dir, 'SHA256SUMS')
   if (!existsSync(sums)) die(`${dir} holds no SHA256SUMS; stage the hand-over first`)
   const listed = readFileSync(sums, 'utf8').split('\n').filter(l => l !== '').map((l) => {
@@ -93,6 +104,17 @@ export async function plan(dirArg: string, known: (product: string) => boolean =
   if (ids.length > 1) die(`${sums} lists images of more than one build: ${ids.join(', ')}`)
   const [product, id] = ids[0]!.split(' ') as [string, string]
   if (!known(product)) die(`${product}, out of the image's name, is no product of this tree`)
+  const images = listed.filter(f => imageId(f.name) !== undefined || f.name.endsWith('.img')).map(f => f.name)
+  if (images.length > 0) {
+    const inputs = new Set(inputsOf(product))
+    for (const f of listed.filter(f => f.name.endsWith('flash.json'))) {
+      const path = join(dir, f.name)
+      if (!existsSync(path)) die(`${path}, listed in SHA256SUMS, does not exist`)
+      const record = JSON.parse(readFileSync(path, 'utf8')) as { inputs?: { region: string, variable: string }[] }
+      for (const i of record.inputs ?? []) inputs.add(`${i.region} (${i.variable})`)
+    }
+    if (inputs.size > 0) die(`${product}: ${images.join(', ')}: its image holds the local build input ${[...inputs].join(', ')}, a region that is not ours to publish; leave the image out of the hand-over and publish the update archive alone`)
+  }
   const files: File[] = [], archives: File[] = []
   for (const f of listed.filter(f => !f.name.endsWith('.img'))) {
     const path = join(dir, f.name)
