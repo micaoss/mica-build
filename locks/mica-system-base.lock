@@ -1,13 +1,13 @@
 # mica-lock v1
-# mica-system-base.lock: mica-system-base 20261205-1543, written when the release was published.
-release	mica-system-base	20261205-1543	fa6660d4fbfa7d5c354ea38720f8584b6a93bbb5
-image	mica-system-base	rootfs	amd64	ghcr.io/micaoss/mica-system-base@sha256:f31a8757465e7dfe774dff2f650ad3c50d924ed3a4b9e6f99406611c4acf9e91
-image	mica-system-base	rootfs	arm64	ghcr.io/micaoss/mica-system-base@sha256:dcc042a228aa8f4aff3ffeac20a1852f6028c32ba2e561ac2255242b82440065
-image	mica-system-base	rootfs	armhf	ghcr.io/micaoss/mica-system-base@sha256:d46273b59141f0599c6bad53dbeba75b294e412a6c5a58cf802b6b3999dc91a7
-image	mica-system-base	rootfs	index	ghcr.io/micaoss/mica-system-base:rootfs.20261205-1543@sha256:79415a1befd94b2f26fc3223d5d79a77b7d7ddc0f4f96fac692c2f69b214f11d
-pool	amd64	ghcr.io/micaoss/mica-system-base:pool.amd64.20261205-1543@sha256:78fea670a37c08c6aca0c9dff50f927a5f5b1f950f304c860d9064c14581b8b1
-pool	arm64	ghcr.io/micaoss/mica-system-base:pool.arm64.20261205-1543@sha256:334f12d623310bfa6d83e722e4393733a62cfeebbd893bba9b2c15cb52b40628
-pool	armhf	ghcr.io/micaoss/mica-system-base:pool.armhf.20261205-1543@sha256:671b7efe83b8540e14114b562a163aefd05efcff41d12d11dc47ea9c72928116
+# mica-system-base.lock: mica-system-base 20261207-1104, written when the release was published.
+release	mica-system-base	20261207-1104	815030c5621b01d13f48975dc50050b26f6381b1
+image	mica-system-base	rootfs	amd64	ghcr.io/micaoss/mica-system-base@sha256:0858b1298ee803a6c865ed009c19678789232b73dfc3ed273a5c5fb1a52bbfe7
+image	mica-system-base	rootfs	arm64	ghcr.io/micaoss/mica-system-base@sha256:8e042fc19a3fac97ce4b6a99fab0dd6a6808f6fdb3f4a893ee8a2d3c6fbc7e05
+image	mica-system-base	rootfs	armhf	ghcr.io/micaoss/mica-system-base@sha256:9f6efa40d2e9fb775b7037ca4107755a12d0056875e930299bcab7277d154c55
+image	mica-system-base	rootfs	index	ghcr.io/micaoss/mica-system-base:rootfs.20261207-1104@sha256:da692df231891033a981dcf3954609dde2e37cd1e1f588deb0a498a7ba73b8ca
+pool	amd64	ghcr.io/micaoss/mica-system-base:pool.amd64.20261207-1104@sha256:9d474ed32078ba0260230f7ed5d82691a6b6edd860d96932b68af5aca73be051
+pool	arm64	ghcr.io/micaoss/mica-system-base:pool.arm64.20261207-1104@sha256:604dc73bc4b524045e510db7b21952141f06ed6a34c0ae1ff17ef64f5fd36ee6
+pool	armhf	ghcr.io/micaoss/mica-system-base:pool.armhf.20261207-1104@sha256:5b01fe86dc7ed718a0c4ba644a011f3101c75621321b43c89348f4b8f4d2a049
 package	mica-bluetooth	amd64	5.82-mica6	4a91fb2e36012d4d02e205f34ba67b4c7f75ed57584c4419142d09d1bf3a1e52
 package	mica-bluetooth	arm64	5.82-mica6	4a91fb2e36012d4d02e205f34ba67b4c7f75ed57584c4419142d09d1bf3a1e52
 package	mica-bluetooth	armhf	5.82-mica6	4a91fb2e36012d4d02e205f34ba67b4c7f75ed57584c4419142d09d1bf3a1e52
@@ -23,9 +23,9 @@ package	mica-ca-trust	armhf	20250419+deb13u1-mica1	171701f59d322c3c548e3308d76f2
 package	mica-mdev	amd64	1.38.0-mica6	b25e5199bdc3bf7c6bb24e3df4107a276d997d0fc815cf44771ba1783b38f3d6
 package	mica-mdev	arm64	1.38.0-mica6	b25e5199bdc3bf7c6bb24e3df4107a276d997d0fc815cf44771ba1783b38f3d6
 package	mica-mdev	armhf	1.38.0-mica6	b25e5199bdc3bf7c6bb24e3df4107a276d997d0fc815cf44771ba1783b38f3d6
-package	mica-openrc	amd64	0.56-mica27	157fecd99d021abcff8dc799100b43173cdb4b076e11c7b889d3420026575512
-package	mica-openrc	arm64	0.56-mica27	157fecd99d021abcff8dc799100b43173cdb4b076e11c7b889d3420026575512
-package	mica-openrc	armhf	0.56-mica27	157fecd99d021abcff8dc799100b43173cdb4b076e11c7b889d3420026575512
+package	mica-openrc	amd64	0.56-mica28	e72b6f123c45cc7ed82f72b6daa0fe175869032c30cd1449faa6f31fc669c1e4
+package	mica-openrc	arm64	0.56-mica28	e72b6f123c45cc7ed82f72b6daa0fe175869032c30cd1449faa6f31fc669c1e4
+package	mica-openrc	armhf	0.56-mica28	e72b6f123c45cc7ed82f72b6daa0fe175869032c30cd1449faa6f31fc669c1e4
 package	mica-openssh	amd64	10.0p1-mica6	bcb53c8064abdad7570ae7245a541e378330b7105685b7eb517118cd1201cc74
 package	mica-openssh	arm64	10.0p1-mica6	59e3da370f81fcee47e6b1ef9bafd8cb9c16af88995c2b786e258f3cf93935d2
 package	mica-openssh	armhf	10.0p1-mica6	1ea99040ace5ab7074605a1b3e30dc28e773504fe2cd150fdaae43f6dda25f6a
