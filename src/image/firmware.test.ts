@@ -1,4 +1,6 @@
-import { loadBoardFacts } from './board-facts.ts'
+import { join } from 'node:path'
+import { boardFactsFrom, loadBoardFacts } from './board-facts.ts'
+import { REPO_ROOT } from './paths.ts'
 import { expect, test } from 'bun:test'
 import { generateKeyPairSync } from 'node:crypto'
 import golden from '../../tests/fixtures/component-contracts/firmware.json'
@@ -21,10 +23,13 @@ test('S905X5M firmware binds a framed eMMC boot0 payload, never a GPT write', ()
   }
 })
 
-function fixture(board: Firmware['board'] = 'cx3576') {
+// fit-rockchip: the fixture board with a rockchip loader's facts (tests/fixtures/boards/fit-rockchip).
+const fitRockchip = () => boardFactsFrom(join(REPO_ROOT, 'tests/fixtures/boards/fit-rockchip/board.env'))
+
+function fixture(board: Firmware['board'] = 'fit-rockchip') {
   const value: Firmware = { schema: 'mica/firmware/v1', id: '', board, arch: board === 'uefi-x64' ? 'amd64' : 'arm64', generation: 1,
     version: 'firmware-1', artifact: { bytes: 1048576, sha256: 'a'.repeat(64) },
-    target: board === 'cx3576'
+    target: board === 'fit-rockchip'
       ? { format: 'disk-range', diskOffset: 32768, maxBytes: 16744448 }
       : { format: 'efi', partition: 1, path: `EFI/BOOT/${board === 'uefi-x64' ? 'BOOTX64.EFI' : 'BOOTAA64.EFI'}` },
   }
@@ -33,7 +38,7 @@ function fixture(board: Firmware['board'] = 'cx3576') {
 }
 
 test('firmware manifests bind independent board-specific maintenance ranges', () => {
-  for (const board of ['uefi-x64', 'uefi-arm64', 'cx3576'] as const) {
+  for (const board of ['uefi-x64', 'uefi-arm64', 'fit-rockchip'] as const) {
     const value = fixture(board)
     expect(parseFirmware(canonicalJson(value))).toEqual(value)
   }
@@ -53,7 +58,7 @@ test('firmware metadata cannot select SYSTEM, the environment, or arbitrary EFI 
   for (const change of changes) {
     const value = { ...fixture(), ...change }
     value.id = componentId(value)
-    expect(() => parseFirmware(canonicalJson(value), loadBoardFacts('cx3576'))).toThrow()
+    expect(() => parseFirmware(canonicalJson(value), fitRockchip())).toThrow()
   }
   for (const target of [
     { format: 'efi', partition: 2, path: 'EFI/BOOT/BOOTX64.EFI' },

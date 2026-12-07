@@ -25,7 +25,7 @@ import { describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { loadBoard } from './board.ts'
-import { packedRootFixture, type RootFixture } from './checks-fixture.ts'
+import { packedRootFixture, type RootFixture, FIT_ROCKCHIP_ENV } from './checks-fixture.ts'
 import {
   HWDB_BINARIES,
   HWDB_CHECKS,
@@ -35,10 +35,9 @@ import {
   SURVIVORS,
 } from './checks-hwdb.ts'
 import { assertRegisterWellFormed, CHECKS, type CheckCase } from './checks.ts'
-import { boardEnvPath } from './paths.ts'
 import type { CheckResult, Verdict } from './check-types.ts'
 
-const cx3576 = loadBoard(boardEnvPath('cx3576'))
+const fitRockchip = loadBoard(FIT_ROCKCHIP_ENV)
 
 function checkNamed(id: string): CheckCase {
   const found = HWDB_CHECKS.find(c => c.id === id)
@@ -66,7 +65,7 @@ async function verdictOf(fx: RootFixture, id: string): Promise<Verdict> {
  * already failing reports the same red after an edit that changed nothing.
  */
 async function mutated(id: string, mutate: (root: string) => void): Promise<RootFixture> {
-  const fx = packedRootFixture(cx3576)
+  const fx = packedRootFixture(fitRockchip)
   expect(await verdictOf(fx, id)).toBe('pass')
   mutate(fx.root)
   return fx
@@ -116,7 +115,7 @@ describe('the hwdb family is in the register and can be diffed', () => {
 
 describe('the static database itself', () => {
   test('the healthy fixture ships none of it', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     const r = await resultOf(fx, 'packed-hwdb-absent')
     expect(r.verdict).toBe('pass')
     // The conclusion has to say how big the space it searched was, or the
@@ -262,7 +261,7 @@ describe('the rules that would read it', () => {
     // the gate is still there and nothing sets the property, so it never fires.
     // A check that matched the consumer would demand deleting a line nothing
     // requires anyone to delete.
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     write(fx.root, RULE('60-evdev.rules'),
       'KERNEL!="event*", GOTO="evdev_end"\n'
       + 'ENV{.HAVE_HWDB_PROPERTIES}=="1", IMPORT{builtin}="keyboard"\n'
@@ -323,7 +322,7 @@ describe('the actions that shared a line with a removed clause', () => {
   })
 
   test('the healthy fixture names how many actions it checked', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     const r = await resultOf(fx, 'packed-udev-actions-survived-hwdb-removal')
     expect(r.verdict).toBe('pass')
     expect(r.message).toContain(`${SURVIVORS.length} action(s)`)
@@ -333,7 +332,7 @@ describe('the actions that shared a line with a removed clause', () => {
 
 describe('the fixture itself is hwdb-free, which is what makes the family testable', () => {
   test('the seeded root carries no database and no update unit', () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     for (const p of [...HWDB_BINARIES, ...HWDB_SOURCE_DIRS, HWDB_TOOL,
       `/usr/lib/systemd/system/${HWDB_UNIT}`])
       expect(existsSync(join(fx.root, p))).toBe(false)
@@ -347,7 +346,7 @@ describe('the fixture itself is hwdb-free, which is what makes the family testab
 // loads -- no Ethernet, no DRM -- with one line in the journal.
 describe('udev can load the support image\'s modules', () => {
   test('the healthy fixture carries libkmod, and passes', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     expect(await verdictOf(fx, 'packed-udev-libkmod')).toBe('pass')
     fx.dispose()
   })

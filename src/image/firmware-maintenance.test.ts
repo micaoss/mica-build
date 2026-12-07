@@ -8,10 +8,12 @@ import { artifactFile } from './component-build.ts'
 import { canonicalJson, componentId } from './components.ts'
 import { maintainFirmware } from './firmware-maintenance.ts'
 
+// The FIT board is the fixture board, which carries cx3576's facts under a neutral name.
+const FIXTURE_BOARDS = join(import.meta.dir, '../../tests/fixtures/boards')
 const directories: string[] = []
 afterEach(() => { for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }) })
 
-function fixture(board: 'uefi-x64' | 'cx3576') {
+function fixture(board: 'uefi-x64' | 'fit-rockchip') {
   const directory = mkdtempSync(join(tmpdir(), 'mica-firmware-maintenance-'))
   directories.push(directory)
   const signer = new Signer(generateKeyPairSync('ed25519').privateKey, false)
@@ -89,10 +91,10 @@ else: raise Exception('unexpected command')
 }
 
 test('RockUSB maintenance verifies the entire reserved partition and preserves counter bytes', () => {
-  const f = fixture('cx3576')
+  const f = fixture('fit-rockchip')
   const usb = rockusb(f)
   const recovery = join(f.directory, 'recovery')
-  maintainFirmware({ board: f.board, input: f.candidate, installed: join(f.current, 'firmware.json'), keys: f.keys, recovery, rkdeveloptool: usb.executable })
+  maintainFirmware({ board: f.board, input: f.candidate, installed: join(f.current, 'firmware.json'), keys: f.keys, recovery, rkdeveloptool: usb.executable, boardsDir: FIXTURE_BOARDS })
   const after = readFileSync(usb.device)
   expect(after.subarray(0, 1024)).toEqual(f.bytes(2))
   expect(after.subarray(1024)).toEqual(usb.before.subarray(1024))
@@ -101,10 +103,10 @@ test('RockUSB maintenance verifies the entire reserved partition and preserves c
 })
 
 test('RockUSB out-of-range damage is refused, retains evidence and never resets the board', () => {
-  const f = fixture('cx3576')
+  const f = fixture('fit-rockchip')
   const usb = rockusb(f, true)
   const recovery = join(f.directory, 'recovery')
-  expect(() => maintainFirmware({ board: f.board, input: f.candidate, installed: join(f.current, 'firmware.json'), keys: f.keys, recovery, rkdeveloptool: usb.executable })).toThrow('outside firmware write')
+  expect(() => maintainFirmware({ board: f.board, input: f.candidate, installed: join(f.current, 'firmware.json'), keys: f.keys, recovery, rkdeveloptool: usb.executable, boardsDir: FIXTURE_BOARDS })).toThrow('outside firmware write')
   expect(readFileSync(join(recovery, 'readback.bin'))).toEqual(readFileSync(usb.device))
   expect(readFileSync(join(f.directory, 'calls'), 'utf8')).not.toContain('rd')
 })

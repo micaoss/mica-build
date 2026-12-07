@@ -28,8 +28,8 @@ let work = ''
 
 /** DATA filesystem settings from the current board definition. */
 function dataSpec(image: string, seedDir?: string) {
-  const env = parseBoardEnv(readFileSync(join(REPO_ROOT, '_out/boards/cx3576/board.env'), 'utf8'), 'board.env').values
-  const data = partitionOf(loadLayout(join(REPO_ROOT, 'boards/cx3576')), 'data')
+  const env = parseBoardEnv(readFileSync(join(REPO_ROOT, 'tests/fixtures/boards/fit-rockchip/board.env'), 'utf8'), 'board.env').values
+  const data = partitionOf(loadLayout(join(REPO_ROOT, 'tests/fixtures/boards/fit-rockchip')), 'data')
   return { image, label: data.name, uuid: data.fsUuid!,
     blockSize: BigInt(env.get('EXT4_BLOCK_SIZE')!), features: env.get('EXT4_FEATURES')!, fakeTime: env.get('E2FSPROGS_FAKE_TIME')!, seedDir }
 }

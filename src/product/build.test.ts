@@ -113,8 +113,8 @@ describe('the FIT tools architecture', () => {
 
 describe('the release notes', () => {
   test('a wifi product draws its access-point key on the device and needs the user\'s after the claim; BLE sets the network only; every micad product, no fallback DNS and a password-gated factory reset', () => {
-    const wifi = releaseNotes('20261022-1200', 'cx3576.full', 'cx3576', 'prod', 'micad ui ssh containers wifi bluetooth', 'required', 'openssh', 'docker')
-    expect(wifi).toStartWith('# Mica OS 20261022-1200\n\nProduct cx3576.full (board cx3576, profile prod), development channel.\n\n')
+    const wifi = releaseNotes('20261022-1200', 'fit-rockchip.full', 'fit-rockchip', 'prod', 'micad ui ssh containers wifi bluetooth', 'required', 'openssh', 'docker')
+    expect(wifi).toStartWith('# Mica OS 20261022-1200\n\nProduct fit-rockchip.full (board fit-rockchip, profile prod), development channel.\n\n')
     expect(wifi).toContain('- No fallback DNS: a site whose router hands out no DNS resolves nothing.\n')
     expect(wifi).toContain('- The factory access point is on: SSID `mica-XXXX`, printed on the device\'s label with its device code, and a key the device draws at first boot')
     expect(wifi).toContain('No label carries the key.')

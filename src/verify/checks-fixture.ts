@@ -23,6 +23,10 @@ const FSTAB_TEMPLATE = '# The authenticated early loader mounts root and SYSTEM 
   + 'tmpfs /tmp tmpfs noatime,nosuid,nodev,mode=1777,size=128M,nr_inodes=32768 0 0\n'
 const DEFAULT_LINK = '[Match]\nOriginalName=*\n\n[Link]\n'
 export const FIXTURE_POOL_VERSION = '1.0.0-1'
+
+/** The fixture board with a rockchip FIT board's facts (tests/fixtures/boards/fit-rockchip): an arm64 FIT board for
+ *  the checks' tests that do not depend on a real board's content. */
+export const FIT_ROCKCHIP_ENV = join(dirname(dirname(import.meta.dir)), 'tests/fixtures/boards/fit-rockchip/board.env')
 function guidOfPartition(board: Board, name: string): string { return board.get(`${name}_GUID`) ?? '' }
 function seedHealthyRoot(root: string, board: Board): void {
   const file = (path: string, content = 'x\n'): void => {

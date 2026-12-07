@@ -41,7 +41,7 @@ test('factory deployments reject empty, duplicate, unsigned and wrong-board reco
   const pair = [1, 2].map(generation => JSON.stringify(signer.sign({ ...deployment, generation })))
   expect(authenticateFactoryRecords(pair, [signer.publicKey], 'uefi-x64').map(r => r.deployment.generation)).toEqual([2, 1])
   expect(() => authenticateFactoryRecords(pair, [fixture.publicKey], 'uefi-x64')).toThrow()
-  expect(() => authenticateFactoryRecords(pair, [signer.publicKey], 'cx3576')).toThrow()
+  expect(() => authenticateFactoryRecords(pair, [signer.publicKey], 'fit-rockchip')).toThrow()
 })
 
 test('a core component composes under /usr and /etc, into directories only, and shadows nothing', () => {

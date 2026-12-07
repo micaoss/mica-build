@@ -28,7 +28,7 @@ import { FILE_IMAGE_TOOLS } from './file-image.ts'
 import { debugfsApply, dumpe2fsFull, dumpe2fsHeader, mke2fs } from './tools/e2fsprogs.ts'
 import { truncate } from './tools/dd.ts'
 
-const env = parseBoardEnv(readFileSync(join(REPO_ROOT, '_out/boards/cx3576/board.env'), 'utf8'), 'board.env').values
+const env = parseBoardEnv(readFileSync(join(REPO_ROOT, 'tests/fixtures/boards/fit-rockchip/board.env'), 'utf8'), 'board.env').values
 const FILE_MTIME = env.get('FILE_MTIME')! // @1577836800
 const PINNED_EPOCH = 1577836800
 
@@ -63,7 +63,7 @@ async function seededImage(name: string, seedDir: string): Promise<string> {
   await mke2fs(tb, {
     image,
     label: 'ephemeral',
-    uuid: partitionOf(loadLayout(join(REPO_ROOT, 'boards/cx3576')), 'data').fsUuid!,
+    uuid: partitionOf(loadLayout(join(REPO_ROOT, 'tests/fixtures/boards/fit-rockchip')), 'data').fsUuid!,
     blockSize: BigInt(env.get('EXT4_BLOCK_SIZE')!),
     features: env.get('EXT4_FEATURES')!,
     fakeTime: env.get('E2FSPROGS_FAKE_TIME')!,
@@ -308,7 +308,7 @@ describe('the data role over a filesystem with quotas', () => {
   // differed in the superblock's write and check times. The role itself, twice, a second apart.
   test('two builds at different wall-clock seconds are byte-identical', async () => {
     const seed = makeSeed('quota-seed')
-    const data = { ...partitionOf(loadLayout(join(REPO_ROOT, 'boards/cx3576')), 'data'), sizeSectors: 32768 }
+    const data = { ...partitionOf(loadLayout(join(REPO_ROOT, 'tests/fixtures/boards/fit-rockchip')), 'data'), sizeSectors: 32768 }
     const one = async (name: string) => {
       const image = join(dir, `${name}.img`)
       await ROLES.data.build({ tb, trees: { data: seed } } as unknown as RoleContext, data, image)

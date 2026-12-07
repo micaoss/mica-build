@@ -12,13 +12,12 @@ import { describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadBoard } from './board.ts'
-import { packedRootFixture, type RootFixture } from './checks-fixture.ts'
+import { packedRootFixture, type RootFixture, FIT_ROCKCHIP_ENV } from './checks-fixture.ts'
 import { TIME_CHECKS } from './checks-time.ts'
 import type { CheckCase } from './checks.ts'
-import { boardEnvPath } from './paths.ts'
 import type { CheckResult, Verdict } from './check-types.ts'
 
-const cx3576 = loadBoard(boardEnvPath('cx3576'))
+const fitRockchip = loadBoard(FIT_ROCKCHIP_ENV)
 
 const DROPIN = 'etc/systemd/timesyncd.conf.d/50-mica.conf'
 const WANTS = 'etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service'
@@ -46,7 +45,7 @@ async function messageOf(fx: RootFixture, id: string): Promise<string> {
 
 /** Seed, assert the check GREEN, mutate, hand back -- checks-root.test.ts's shape. */
 async function mutated(id: string, mutate: (root: string) => void): Promise<RootFixture> {
-  const fx = packedRootFixture(cx3576)
+  const fx = packedRootFixture(fitRockchip)
   expect(await verdictOf(fx, id)).toBe('pass')
   mutate(fx.root)
   return fx
@@ -54,7 +53,7 @@ async function mutated(id: string, mutate: (root: string) => void): Promise<Root
 
 describe('the healthy fixture', () => {
   test('every time check PASSES on the unmutated fixture, exactly once each', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       for (const c of TIME_CHECKS) {
         const got = await c.run(fx.ctx)

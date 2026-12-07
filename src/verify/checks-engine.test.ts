@@ -26,13 +26,13 @@ import { describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadBoard, type Board } from './board.ts'
-import { packedRootFixture, type RootFixture } from './checks-fixture.ts'
+import { packedRootFixture, type RootFixture, FIT_ROCKCHIP_ENV } from './checks-fixture.ts'
 import { ENGINE_CHECKS_ALL } from './checks-engine.ts'
 import type { CheckCase } from './checks.ts'
 import { boardEnvPath } from './paths.ts'
 import type { CheckResult, Verdict } from './check-types.ts'
 
-const cx3576 = loadBoard(boardEnvPath('cx3576'))
+const fitRockchip = loadBoard(FIT_ROCKCHIP_ENV)
 const uefiX64 = loadBoard(boardEnvPath('uefi-x64'))
 
 const STORAGE_CONF = '/etc/containers/storage.conf'
@@ -63,7 +63,7 @@ async function messageOf(fx: RootFixture, id: string): Promise<string> {
 }
 
 /** Green first, then one edit. A fixture red before the mutation proves nothing. */
-async function mutated(id: string, mutate: (root: string) => void, board: Board = cx3576): Promise<RootFixture> {
+async function mutated(id: string, mutate: (root: string) => void, board: Board = fitRockchip): Promise<RootFixture> {
   const fx = packedRootFixture(board)
   expect(await verdictOf(fx, id)).toBe('pass')
   mutate(fx.root)
@@ -87,7 +87,7 @@ const PODMAN_FILES = [
 ]
 
 /** The fixture as a docker product: mica-podman's files gone, mica-docker's in, as mica-docker ships them. */
-function dockerFixture(board: Board = cx3576): RootFixture {
+function dockerFixture(board: Board = fitRockchip): RootFixture {
   const fx = packedRootFixture(board)
   for (const f of PODMAN_FILES) rmSync(join(fx.root, f))
   for (const b of ['/usr/bin/dockerd', '/usr/bin/docker-proxy', '/usr/bin/docker', '/usr/libexec/docker/cli-plugins/docker-compose',
@@ -113,7 +113,7 @@ describe('the healthy image', () => {
     // throughout: the engine is an image property, not a board declaration --
     // which is exactly why the engine-less branch cannot be scoped by `boards:`.
     // Each engine's checks over the fixture of that engine; the floor's over both.
-    for (const board of [cx3576, uefiX64]) {
+    for (const board of [fitRockchip, uefiX64]) {
       for (const fx of [packedRootFixture(board), dockerFixture(board)]) {
         try {
           for (const c of ENGINE_CHECKS_ALL.filter(c => c.engine === undefined || c.engine === fx.ctx.product.engine)) {
@@ -158,7 +158,7 @@ describe('the engine is installed', () => {
   })
 
   test('on OpenRC it is the script, and the systemd unit may be left out', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     const openrc = { ...fx.ctx, product: { ...fx.ctx.product, init: 'openrc' as const } }
     try {
       rmSync(join(fx.root, '/usr/lib/systemd/system/mica-containerd.service'))
@@ -202,7 +202,7 @@ describe('the engine is installed', () => {
   test('with NEITHER podman NOR storage.conf it passes by identity, and says so', async () => {
     // The image that declines containers. The nine assertions that follow
     // have nothing to read on it, so this entry owns both opening sentences.
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       rmSync(join(fx.root, '/usr/bin/podman'))
       rmSync(join(fx.root, STORAGE_CONF))
@@ -235,7 +235,7 @@ describe('the engine is installed', () => {
     // A LIMITATION, recorded rather than hidden. The register cannot say "this
     // check does not exist on this image", so a skip is the nearest available
     // answer.
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       rmSync(join(fx.root, '/usr/bin/podman'))
       rmSync(join(fx.root, STORAGE_CONF))
@@ -289,7 +289,7 @@ describe('the engine is INERT', () => {
   test('mica-containerd.service is no podman unit, so shipping it does not trip this check', async () => {
     // It lives under /usr/lib/systemd and is REQUIRED by the check above. Two checks that
     // contradicted each other would make one of them unsatisfiable.
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       expect(await verdictOf(fx, 'container-engine-no-units')).toBe('pass')
       expect(await verdictOf(fx, 'container-engine-installed')).toBe('pass')
@@ -303,7 +303,7 @@ describe('the engine is INERT', () => {
     // Deliberately excluded, not overlooked. Two checks firing on one mutation
     // say less than two that each name a distinct way the engine could start,
     // and a dangling wants symlink can exist with no unit file behind it.
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       mkdirSync(join(fx.root, '/etc/systemd/system/multi-user.target.wants'), { recursive: true })
       symlinkSync('/usr/lib/systemd/system/podman.service',
@@ -512,7 +512,7 @@ describe('the dependencies no linker can see', () => {
   })
 
   test('nft at /usr/bin instead of /usr/sbin still passes -- either path is on PATH', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       rmSync(join(fx.root, '/usr/sbin/nft'))
       write(fx.root, '/usr/bin/nft', 'x\n')
@@ -545,7 +545,7 @@ describe('the dependencies no linker can see', () => {
     // Pinning the multiarch directory is how the crypt(3) check came to report
     // that libcrypt "does not resolve to a regular file" on uefi-x64 -- true of a
     // path that board never had. Both boards are exercised here.
-    for (const board of [cx3576, uefiX64]) {
+    for (const board of [fitRockchip, uefiX64]) {
       const fx = packedRootFixture(board)
       try {
         expect(`${board.name}: ${await verdictOf(fx, 'container-engine-libsystemd')}`)
@@ -771,7 +771,7 @@ describe('the package manager is gone, and the licences are not', () => {
   })
 
   test('the alternatives log fails on both boards', async () => {
-    for (const board of [cx3576, uefiX64]) {
+    for (const board of [fitRockchip, uefiX64]) {
       const fx = await mutated('purge-no-package-manager',
         root => write(root, '/var/log/alternatives.log', 'update-alternatives\n'), board)
       try {
@@ -852,7 +852,7 @@ describe('the package manager is gone, and the licences are not', () => {
     // /usr/bin holds thousands of ELF objects and a reader without -I would
     // match a stray sequence inside one. The NUL is what makes a file binary to
     // GNU grep, and it is what makes this one skipped.
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       writeFileSync(join(fx.root, '/usr/bin/mica-apid'),
         Buffer.concat([Buffer.from('\x7fELF\0\0\0\0'), Buffer.from('\n#!/usr/bin/perl\n')]))

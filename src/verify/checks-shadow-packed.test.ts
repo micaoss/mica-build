@@ -13,7 +13,7 @@ import type { ToolRuntime } from './tools.ts'
 import type { CheckResult } from './check-types.ts'
 
 const REPO_ROOT = join(import.meta.dir, '../..')
-const board = loadBoard(join(REPO_ROOT, 'boards/cx3576/board.env'))
+const board = loadBoard(join(REPO_ROOT, 'tests/fixtures/boards/fit-rockchip/board.env'))
 const check = SHADOW_CHECKS.find(c => c.id === 'factory-shadow-mode')!
 
 /** `unsquashfs -lln` of the one path, as the packed image lists it. */

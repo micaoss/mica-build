@@ -11,7 +11,10 @@ const records = [
   { id: 'a'.repeat(64), kernelId: 'c'.repeat(64), generation: 2, tries: 3 },
   { id: 'b'.repeat(64), kernelId: 'c'.repeat(64), generation: 1, tries: null },
 ]
-const board = (name: string) => ({ layout: loadLayout(join(REPO_ROOT, 'boards', name)), facts: boardFactsFrom(join(REPO_ROOT, 'boards', name, 'board.env')) })
+// A board by name (boards/<board>) or a directory: FIT_ROCKCHIP is the fixture board with a rockchip loader's facts.
+const FIT_ROCKCHIP = join(REPO_ROOT, 'tests/fixtures/boards/fit-rockchip')
+const dirOf = (name: string) => name.includes('/') ? name : join(REPO_ROOT, 'boards', name)
+const board = (name: string) => ({ layout: loadLayout(dirOf(name)), facts: boardFactsFrom(join(dirOf(name), 'board.env')) })
 
 function scratch<T>(f: (dir: string) => T): T {
   mkdirSync(join(REPO_ROOT, '.tmp'), { recursive: true })
@@ -35,8 +38,8 @@ test('the s905x5m firmware partition holds the two record copies and nothing els
   expect(loaderBesideImage(layout)).toBe(true)
 }))
 
-test('the cx3576 firmware partition places only the loader and the two record copies, in their regions', () => scratch((dir) => {
-  const { layout, facts } = board('cx3576')
+test('a rockchip FIT board\'s firmware partition places only the loader and the two record copies, in their regions', () => scratch((dir) => {
+  const { layout, facts } = board(FIT_ROCKCHIP)
   const loader = join(dir, 'loader.bin'), output = join(dir, 'firmware.img')
   const payload = Buffer.alloc(4096, 42)
   payload.write('RKNS')
@@ -85,7 +88,7 @@ test('the loader region sits exactly where the firmware facts place the loader, 
     const { layout, facts } = board(name)
     expect(() => checkLoaderPlacement(layout, facts)).not.toThrow()
   }
-  const cx = board('cx3576'), s905 = board('s905x5m')
+  const cx = board(FIT_ROCKCHIP), s905 = board('s905x5m')
   const moved = { ...cx.layout, regions: cx.layout.regions.map(r => (r.source === 'loader' ? { ...r, offset: 512 } : r)) }
   expect(() => checkLoaderPlacement(moved, cx.facts)).toThrow('is not where its firmware facts place the loader')
   const without = { ...cx.layout, regions: cx.layout.regions.filter(r => r.source !== 'loader') }

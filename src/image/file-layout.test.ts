@@ -7,8 +7,11 @@ import { ROLES } from './roles/index.ts'
 import { TOOL_TIMEOUT_MS } from './testing.ts'
 
 const BOARDS = ['uefi-x64', 'uefi-arm64', 'cx3576', 's905x5m']
-const layoutOf = (board: string): FileLayout => loadLayout(join(REPO_ROOT, 'boards', board))
-const textOf = (board: string): string => readFileSync(join(REPO_ROOT, 'boards', board, 'layout.tsv'), 'utf8')
+// A board by name (boards/<board>) or a directory: FIT_ROCKCHIP is the fixture board with a rockchip loader's facts.
+const FIT_ROCKCHIP = join(REPO_ROOT, 'tests/fixtures/boards/fit-rockchip')
+const dirOf = (board: string): string => board.includes('/') ? board : join(REPO_ROOT, 'boards', board)
+const layoutOf = (board: string): FileLayout => loadLayout(dirOf(board))
+const textOf = (board: string): string => readFileSync(join(dirOf(board), 'layout.tsv'), 'utf8')
 
 // The reference geometry each board's layout.tsv must declare exactly, so a table edit that moves a byte is seen.
 test.each(BOARDS)('%s declares the reference geometry', (board) => {
@@ -26,8 +29,8 @@ test.each(BOARDS)('%s declares the reference geometry', (board) => {
   }
 })
 
-test('cx3576 reserves one raw firmware partition across the loader and both record copies', () => {
-  const layout = layoutOf('cx3576')
+test('a rockchip FIT board reserves one raw firmware partition across the loader and both record copies', () => {
+  const layout = layoutOf(FIT_ROCKCHIP)
   expect(layout.partitions.map(p => p.startSector)).toEqual([64, 18 * 2048, 1042 * 2048])
   expect(layout.partitions[0]!.sizeSectors).toBe(18 * 2048 - 64)
   expect(layout.sizeSectors * 512).toBe(1299 * 1048576)
@@ -95,11 +98,11 @@ test.each([
 })
 
 test('a uboot-fit board carries both record regions, sector aligned inside its raw partition, and no esp', () => {
-  const cx = textOf('cx3576')
-  expect(() => parseLayout(cx.replace(/^region\tfirmware\trecords-b.*\n/m, ''), 'cx3576', 'uboot-fit')).toThrow('carries the records-a and records-b regions')
-  expect(() => parseLayout(edit(cx, 'records-a\t16744448\t65536', 'records-a\t16744704\t65536'), 'cx3576', 'uboot-fit')).toThrow('is not sector aligned')
-  expect(() => parseLayout(edit(cx, '\t64\t36800\t', '\t64\t34800\t'), 'cx3576', 'uboot-fit')).toThrow('is outside firmware')
-  expect(() => parseLayout(edit(cx, 'records-b\t17793024\t65536', 'records-b\t17793024\t131072'), 'cx3576', 'uboot-fit')).toThrow('a boot record copy is 65536')
+  const cx = textOf(FIT_ROCKCHIP)
+  expect(() => parseLayout(cx.replace(/^region\tfirmware\trecords-b.*\n/m, ''), 'fit-rockchip', 'uboot-fit')).toThrow('carries the records-a and records-b regions')
+  expect(() => parseLayout(edit(cx, 'records-a\t16744448\t65536', 'records-a\t16744704\t65536'), 'fit-rockchip', 'uboot-fit')).toThrow('is not sector aligned')
+  expect(() => parseLayout(edit(cx, '\t64\t36800\t', '\t64\t34800\t'), 'fit-rockchip', 'uboot-fit')).toThrow('is outside firmware')
+  expect(() => parseLayout(edit(cx, 'records-b\t17793024\t65536', 'records-b\t17793024\t131072'), 'fit-rockchip', 'uboot-fit')).toThrow('a boot record copy is 65536')
   // The device reads the geometry from the signed boot policy: a FIT board it has never seen is data.
   expect(parseLayout(cx, 'fifth', 'uboot-fit').board).toBe('fifth')
   expect(() => parseLayout(FIFTH, 'fifth', 'uboot-fit')).toThrow('an esp partition on a uboot-fit board')
@@ -131,7 +134,7 @@ test('formatted SYSTEM rejects payload pairs that fit raw bytes but consume file
     await tb.must(['truncate', '-s', '1G', image])
     await mke2fs(tb, { image, label: 'system', uuid: '5ac35760-3576-4000-8000-000000000002', blockSize: 4096n, features: '^orphan_file,^metadata_csum_seed', fakeTime: '1577836800' })
     const header = await dumpe2fsHeader(tb, image)
-    expect(() => checkCapacity(layoutOf('cx3576'), 360 * 1048576, 60 * 1048576)).not.toThrow()
+    expect(() => checkCapacity(layoutOf(FIT_ROCKCHIP), 360 * 1048576, 60 * 1048576)).not.toThrow()
     expect(() => checkSystemFilesystemCapacity(header, 350 * 1048576)).not.toThrow()
     expect(() => checkSystemFilesystemCapacity(header, 420 * 1048576)).toThrow('filesystem')
     // A declared reserve moves the boundary and nothing else: the filesystem's own overhead still counts.
@@ -161,14 +164,14 @@ test('reserve rows set the system and esp reserves the capacity check holds, exa
 })
 
 test('a reserve row is refused for another role, twice, not a whole MiB, outside 1 MiB to 1 GiB, or for an esp a board lacks', () => {
-  const x64 = textOf('uefi-x64'), cx = textOf('cx3576')
+  const x64 = textOf('uefi-x64'), cx = textOf(FIT_ROCKCHIP)
   expect(() => parseLayout(`${x64}reserve\tboot\t4\n`, 'uefi-x64', 'systemd-boot')).toThrow('reserve for \'boot\'')
   expect(() => parseLayout(`${x64}reserve\tdata\t0\n`, 'uefi-x64', 'systemd-boot')).toThrow('the data reserve')
   expect(() => parseLayout(`${x64}reserve\tdata\t1025\n`, 'uefi-x64', 'systemd-boot')).toThrow('the data reserve is 1025 MiB; a reserve is 1 to 1024 MiB')
   expect(() => parseLayout(`${x64}reserve\tsystem\t4\nreserve\tsystem\t8\n`, 'uefi-x64', 'systemd-boot')).toThrow('a second system reserve')
   expect(() => parseLayout(`${x64}reserve\tsystem\t1.5\n`, 'uefi-x64', 'systemd-boot')).toThrow('is not an integer')
   expect(() => parseLayout(`${x64}reserve\tsystem\n`, 'uefi-x64', 'systemd-boot')).toThrow('a reserve row has 3 columns')
-  expect(() => parseLayout(`${cx}reserve\tesp\t2\n`, 'cx3576', 'uboot-fit')).toThrow('an esp reserve on a board with no esp')
+  expect(() => parseLayout(`${cx}reserve\tesp\t2\n`, 'fit-rockchip', 'uboot-fit')).toThrow('an esp reserve on a board with no esp')
 })
 
 const EMMC = `# mica layout v1
@@ -191,7 +194,7 @@ test('preserved slots remain in disk order, numbered after the Mica partitions, 
   expect(layout.discard).toBe('no')
   expect(regionOf(layout, 'records-a')!.diskOffset).toBe(128 * 1048576)
   expect(regionOf(layout, 'records-b')!.diskOffset).toBe(132 * 1048576)
-  expect(parseLayout(textOf('cx3576'), 'fixture', 'uboot-fit').discard).toBeUndefined()
+  expect(parseLayout(textOf(FIT_ROCKCHIP), 'fixture', 'uboot-fit').discard).toBeUndefined()
 })
 
 test('preserved layouts refuse discard defaults, invalid numbering, filesystem ids and out-of-order rows', () => {

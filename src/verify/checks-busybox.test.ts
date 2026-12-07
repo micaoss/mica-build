@@ -23,13 +23,12 @@ import { describe, expect, test } from 'bun:test'
 import { chmodSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadBoard } from './board.ts'
-import { packedRootFixture, type RootFixture } from './checks-fixture.ts'
+import { packedRootFixture, type RootFixture, FIT_ROCKCHIP_ENV } from './checks-fixture.ts'
 import { APPLET_DIR, BUSYBOX_CHECKS, BUSYBOX_PATH, PATH_FALLBACK } from './checks-busybox.ts'
 import { assertRegisterWellFormed, CHECKS, type CheckCase } from './checks.ts'
-import { boardEnvPath } from './paths.ts'
 import type { CheckResult, Verdict } from './check-types.ts'
 
-const cx3576 = loadBoard(boardEnvPath('cx3576'))
+const fitRockchip = loadBoard(FIT_ROCKCHIP_ENV)
 
 function checkNamed(id: string): CheckCase {
   const found = BUSYBOX_CHECKS.find(c => c.id === id)
@@ -59,7 +58,7 @@ async function messageOf(fx: RootFixture, id: string): Promise<string> {
  * all, including one that changed nothing.
  */
 async function mutated(id: string, mutate: (root: string) => void): Promise<RootFixture> {
-  const fx = packedRootFixture(cx3576)
+  const fx = packedRootFixture(fitRockchip)
   expect(await verdictOf(fx, id)).toBe('pass')
   mutate(fx.root)
   return fx
@@ -89,7 +88,7 @@ describe('the busybox family is in the register and can be diffed', () => {
   })
 
   test('the whole family is green on the healthy fixture', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       for (const c of BUSYBOX_CHECKS) {
         const got = await c.run(fx.ctx)
@@ -105,7 +104,7 @@ describe('the busybox family is in the register and can be diffed', () => {
 
 describe('the binary itself', () => {
   test('the fixture ships it, and the verdict says where and at what mode', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       expect(await verdictOf(fx, 'packed-busybox-present')).toBe('pass')
       expect(await messageOf(fx, 'packed-busybox-present')).toContain('/usr/bin/busybox, mode 0755')
@@ -143,7 +142,7 @@ describe('the binary itself', () => {
 
 describe('no applet link outside the fallback directory, falsifiably', () => {
   test('the shipped fallback links pass, and the verdict says how much tree it walked', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       expect(await verdictOf(fx, 'packed-busybox-applets-confined')).toBe('pass')
       const message = await messageOf(fx, 'packed-busybox-applets-confined')
@@ -158,7 +157,7 @@ describe('no applet link outside the fallback directory, falsifiably', () => {
   // The one link the Base floor makes: /bin/sh is busybox (mica-system-base:docs/floor-and-options.md). The
   // fixture carries it, so the pass above is over it; any other link, the ash below included, still fails.
   test('the floor shell is the one link outside it, and it is named in the verdict', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       expect(await verdictOf(fx, 'packed-busybox-applets-confined')).toBe('pass')
       expect(await messageOf(fx, 'packed-busybox-applets-confined')).toContain('/usr/bin/sh, the floor shell')
@@ -243,7 +242,7 @@ describe('no applet link outside the fallback directory, falsifiably', () => {
 
 describe('BusyBox last in a login PATH, and no other PATH change', () => {
   test('the shipped drop-in passes, and the verdict says what it appends', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       expect(await verdictOf(fx, 'packed-busybox-path-fallback')).toBe('pass')
       expect(await messageOf(fx, 'packed-busybox-path-fallback')).toContain(`${PATH_FALLBACK} appends ${APPLET_DIR} (4 applet link(s))`)
@@ -374,7 +373,7 @@ describe('no initramfs role and no init role', () => {
       // mentions busybox" -- which is RED on a correct image, because
       // initramfs.conf documents the BUSYBOX setting and initramfs-tools' own
       // klibc-utils hook reads BUSYBOXDIR. Both lines are in the fixture.
-      const fx = packedRootFixture(cx3576)
+      const fx = packedRootFixture(fitRockchip)
       try {
         expect(await verdictOf(fx, 'packed-busybox-not-early-boot')).toBe('pass')
         const message = await messageOf(fx, 'packed-busybox-not-early-boot')
@@ -419,7 +418,7 @@ describe('no initramfs role and no init role', () => {
   })
 
   test('POSITIVE CONTROL: a drop-in whose COMMENT names busybox is not a role', async () => {
-    // cx3576 ships two of these. `serial-getty@ttyFIQ0.service.d/local-line.conf`
+    // fitRockchip ships two of these. `serial-getty@ttyFIQ0.service.d/local-line.conf`
     // explains, in a `#` line, which busybox invocation the BSP bring-up rootfs
     // proved on this tty -- history, not a dependency. A whole-body match reads
     // that as an init role and reports one on a correct image, which is how this
@@ -492,7 +491,7 @@ describe('no initramfs role and no init role', () => {
 
 describe('the bill of materials the SBOM, licences and source offer are derived from', () => {
   test('the fixture row is there, and the verdict quotes it', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       expect(await verdictOf(fx, 'packed-busybox-in-manifest')).toBe('pass')
       expect(await messageOf(fx, 'packed-busybox-in-manifest')).toContain('mica-busybox 1.0.0-1')
@@ -556,7 +555,7 @@ describe('the bill of materials the SBOM, licences and source offer are derived 
 
 describe('the GNU commands still resolve as before', () => {
   test('the fixture resolves every one of them, and the verdict lists where', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       expect(await verdictOf(fx, 'packed-gnu-commands-unshadowed')).toBe('pass')
       const message = await messageOf(fx, 'packed-gnu-commands-unshadowed')
@@ -646,7 +645,7 @@ describe('the OpenRC floor applets', () => {
   }
 
   test('pass on OpenRC, which answers its network and log with busybox', async () => {
-    const fx = openrc(packedRootFixture(cx3576))
+    const fx = openrc(packedRootFixture(fitRockchip))
     try {
       withLinks(fx.root, OPENRC_LINKS)
       expect(await verdictOf(fx, 'packed-busybox-applets-confined')).toBe('pass')
@@ -661,7 +660,7 @@ describe('the OpenRC floor applets', () => {
   })
 
   test('fail on OpenRC for any other applet', async () => {
-    const fx = openrc(packedRootFixture(cx3576))
+    const fx = openrc(packedRootFixture(fitRockchip))
     try {
       withLinks(fx.root, [...OPENRC_LINKS, 'usr/bin/ash'])
       expect(await verdictOf(fx, 'packed-busybox-applets-confined')).toBe('fail')

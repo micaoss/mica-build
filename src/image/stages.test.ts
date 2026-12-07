@@ -345,7 +345,7 @@ describe('planChain', () => {
   test('two boards in flight do not share a tag', () => {
     const s = discoverStages(dir())
     const a = planChain(s, { board: 'uefi-x64', supplied })
-    const b = planChain(s, { board: 'cx3576', supplied })
+    const b = planChain(s, { board: 'fit-rockchip', supplied })
     expect(a.map(x => x.tag)).not.toEqual(b.map(x => x.tag))
   })
 
@@ -634,9 +634,9 @@ describe('ociExport -- the factory root as an OCI image', () => {
   })
 
   test('the reference is board-scoped, so two boards cannot overwrite each other', () => {
-    expect(factoryRootRef('uefi-x64')).not.toBe(factoryRootRef('cx3576'))
-    expect(ociExport(plan()[1]!, { ...opts, board: 'cx3576' }).ref).toBe(
-      'localhost/mica-factory-root:cx3576',
+    expect(factoryRootRef('uefi-x64')).not.toBe(factoryRootRef('fit-rockchip'))
+    expect(ociExport(plan()[1]!, { ...opts, board: 'fit-rockchip' }).ref).toBe(
+      'localhost/mica-factory-root:fit-rockchip',
     )
   })
 
@@ -1202,13 +1202,13 @@ describe('layout mode -- sequencing on a builder that cannot read the image stor
       '20-install.Dockerfile': LINK,
       '90-pack.Dockerfile': TERMINAL,
     })
-  const opts = { context: '/repo', platform: 'linux/arm64', dest: '/out/cx3576', layoutDir: '/out/cx3576/stages' }
-  const plan = () => planChain(discoverStages(dir()), { board: 'cx3576', supplied: { TRIXIE: 'debian@sha256:aaa' } })
+  const opts = { context: '/repo', platform: 'linux/arm64', dest: '/out/fit-rockchip', layoutDir: '/out/fit-rockchip/stages' }
+  const plan = () => planChain(discoverStages(dir()), { board: 'fit-rockchip', supplied: { TRIXIE: 'debian@sha256:aaa' } })
 
   test('an intermediate stage exports an OCI layout named for its tag, and loads nothing', () => {
     const argv = buildArgv(plan()[0]!, opts)
     expect(argv[argv.indexOf('--output') + 1]).toBe(
-      'type=oci,dest=/out/cx3576/stages/mica-rootfs-stage-cx3576-10-base,tar=false,name=mica-rootfs-stage:cx3576-10-base',
+      'type=oci,dest=/out/fit-rockchip/stages/mica-rootfs-stage-fit-rockchip-10-base,tar=false,name=mica-rootfs-stage:fit-rockchip-10-base',
     )
     expect(argv).not.toContain('--load')
     expect(argv).not.toContain('-t')
@@ -1218,35 +1218,35 @@ describe('layout mode -- sequencing on a builder that cannot read the image stor
   test('a later stage takes its predecessor as an oci-layout build context, under the tag FROM names', () => {
     const argv = buildArgv(plan()[1]!, opts)
     expect(argv).toContain('--build-arg')
-    expect(argv[argv.indexOf('--build-arg') + 1]).toBe(`${PREV_ARG}=mica-rootfs-stage:cx3576-10-base`)
+    expect(argv[argv.indexOf('--build-arg') + 1]).toBe(`${PREV_ARG}=mica-rootfs-stage:fit-rockchip-10-base`)
     expect(argv[argv.indexOf('--build-context') + 1]).toBe(
-      'mica-rootfs-stage:cx3576-10-base=oci-layout:///out/cx3576/stages/mica-rootfs-stage-cx3576-10-base',
+      'mica-rootfs-stage:fit-rockchip-10-base=oci-layout:///out/fit-rockchip/stages/mica-rootfs-stage-fit-rockchip-10-base',
     )
     expect(argv[argv.indexOf('--output') + 1]).toBe(
-      'type=oci,dest=/out/cx3576/stages/mica-rootfs-stage-cx3576-20-install,tar=false,name=mica-rootfs-stage:cx3576-20-install',
+      'type=oci,dest=/out/fit-rockchip/stages/mica-rootfs-stage-fit-rockchip-20-install,tar=false,name=mica-rootfs-stage:fit-rockchip-20-install',
     )
   })
 
   test('the terminal stage still exports files, from the layout of its predecessor', () => {
     const argv = buildArgv(plan()[2]!, opts)
     expect(argv[argv.indexOf('--build-context') + 1]).toBe(
-      'mica-rootfs-stage:cx3576-20-install=oci-layout:///out/cx3576/stages/mica-rootfs-stage-cx3576-20-install',
+      'mica-rootfs-stage:fit-rockchip-20-install=oci-layout:///out/fit-rockchip/stages/mica-rootfs-stage-fit-rockchip-20-install',
     )
-    expect(argv).toContain('type=local,dest=/out/cx3576')
+    expect(argv).toContain('type=local,dest=/out/fit-rockchip')
     expect(argv.filter(a => a.startsWith('type=oci'))).toEqual([])
   })
 
   test('the factory-root export takes the same build context', () => {
-    const oci = ociExport(plan()[2]!, { ...opts, board: 'cx3576', sourceDateEpoch: '1700000000' })
+    const oci = ociExport(plan()[2]!, { ...opts, board: 'fit-rockchip', sourceDateEpoch: '1700000000' })
     expect(oci.argv[oci.argv.indexOf('--build-context') + 1]).toBe(
-      'mica-rootfs-stage:cx3576-20-install=oci-layout:///out/cx3576/stages/mica-rootfs-stage-cx3576-20-install',
+      'mica-rootfs-stage:fit-rockchip-20-install=oci-layout:///out/fit-rockchip/stages/mica-rootfs-stage-fit-rockchip-20-install',
     )
-    expect(oci.argv.join(' ')).toContain('type=oci,dest=/out/cx3576/factory-root.oci,name=')
+    expect(oci.argv.join(' ')).toContain('type=oci,dest=/out/fit-rockchip/factory-root.oci,name=')
   })
 
   test('tag mode is what it was when no layout directory is given', () => {
-    const argv = buildArgv(plan()[1]!, { context: '/repo', platform: 'linux/arm64', dest: '/out/cx3576' })
+    const argv = buildArgv(plan()[1]!, { context: '/repo', platform: 'linux/arm64', dest: '/out/fit-rockchip' })
     expect(argv).not.toContain('--build-context')
-    expect(argv.slice(-4)).toEqual(['-t', 'mica-rootfs-stage:cx3576-20-install', '--load', '/repo'])
+    expect(argv.slice(-4)).toEqual(['-t', 'mica-rootfs-stage:fit-rockchip-20-install', '--load', '/repo'])
   })
 })

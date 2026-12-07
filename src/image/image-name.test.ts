@@ -11,7 +11,7 @@ test.each(['uefi-x64', 'uefi-arm64', 'cx3576', 's905x5m'])('factory image names 
 })
 
 test.each([
-  'disk.img', 'image.img', 'mica-cx3576-20260909-164233.img',
+  'disk.img', 'image.img', 'mica-fit-rockchip-20260909-164233.img',
   '../mica-uefi-x64-20260909-164233.img', 'mica-uefi-x64-20260230-164233.img',
   'mica-uefi-x64-20260229-164233.img', 'mica-uefi-x64-20261301-164233.img',
   'mica-uefi-x64-20260909-240000.img', 'mica-uefi-x64-20260909-166033.img',

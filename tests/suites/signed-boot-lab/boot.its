@@ -1,6 +1,6 @@
 /dts-v1/;
 / {
-    description = "mica cx3576 signed boot prototype";
+    description = "mica FIT signed boot prototype";
     #address-cells = <1>;
     images {
         kernel {
@@ -11,7 +11,7 @@
             hash-1 { algo = "sha256"; };
         };
         fdt {
-            description = "rk3576-cx3576z device tree";
+            description = "board device tree";
             data = /incbin/("board.dtb");
             type = "flat_dt"; arch = "arm64"; compression = "none";
             load = <0x01a00000>;

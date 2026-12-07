@@ -15,13 +15,13 @@ import { describe, expect, test } from 'bun:test'
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadBoard, type Board } from './board.ts'
-import { packedRootFixture, type RootFixture } from './checks-fixture.ts'
+import { packedRootFixture, type RootFixture, FIT_ROCKCHIP_ENV } from './checks-fixture.ts'
 import { CONSOLE_CHECKS } from './checks-console.ts'
 import type { CheckCase } from './checks.ts'
 import { boardEnvPath } from './paths.ts'
 import type { CheckResult, Verdict } from './check-types.ts'
 
-const cx3576 = loadBoard(boardEnvPath('cx3576'))
+const fitRockchip = loadBoard(FIT_ROCKCHIP_ENV)
 const uefiX64 = loadBoard(boardEnvPath('uefi-x64'))
 
 const PRESET = '/usr/lib/systemd/system-preset/40-mica-build.preset'
@@ -48,7 +48,7 @@ async function messageOf(fx: RootFixture, id: string): Promise<string> {
   return (got[0] as CheckResult).message
 }
 
-async function mutated(id: string, mutate: (root: string) => void, board: Board = cx3576): Promise<RootFixture> {
+async function mutated(id: string, mutate: (root: string) => void, board: Board = fitRockchip): Promise<RootFixture> {
   const fx = packedRootFixture(board)
   expect(await verdictOf(fx, id)).toBe('pass')
   mutate(fx.root)
@@ -57,7 +57,7 @@ async function mutated(id: string, mutate: (root: string) => void, board: Board 
 
 describe('the healthy image', () => {
   test('every console check PASSES on both boards -- this family is board-unconditional', async () => {
-    for (const board of [cx3576, uefiX64]) {
+    for (const board of [fitRockchip, uefiX64]) {
       const fx = packedRootFixture(board)
       try {
         for (const c of CONSOLE_CHECKS) {

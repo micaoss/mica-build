@@ -8,7 +8,7 @@ import type { Toolbox } from './toolbox.ts'
 // A factory seed rides on the ESP, which only a UEFI board has; the refusal
 // for a FIT board fires before any toolbox is opened, so no tool runs here.
 test('a factory seed is refused for a FIT board, by name, before anything is assembled', async () => {
-  const layout = loadLayout(join(REPO_ROOT, 'boards/cx3576'))
+  const layout = loadLayout(join(REPO_ROOT, 'tests/fixtures/boards/fit-rockchip'))
   const seed = { envelope: '', coreDirectory: '/nowhere' }
   const never = new Proxy({}, { get: () => { throw new Error('the toolbox must not be touched') } }) as unknown as Toolbox
   await expect(assembleFileImage(layout, [], seed, [], '/nowhere', '/nowhere/out', never, { provisioning: '/tmp/seed.toml' }))
@@ -25,8 +25,8 @@ test('without a seed the two-deployment rule is the first refusal, as before', a
 test('assembly refuses a boot policy or storage UUID that differs from the selected layout', async () => {
   const { boardFactsFrom } = await import('./board-facts.ts')
   const { partitionOf } = await import('./file-layout.ts')
-  const layout = loadLayout(join(REPO_ROOT, 'boards/cx3576'))
-  const facts = boardFactsFrom(join(REPO_ROOT, 'boards/cx3576/board.env'))
+  const layout = loadLayout(join(REPO_ROOT, 'tests/fixtures/boards/fit-rockchip'))
+  const facts = boardFactsFrom(join(REPO_ROOT, 'tests/fixtures/boards/fit-rockchip/board.env'))
   const policy = { board: facts.policy, systemPartUuid: partitionOf(layout, 'system').guid, dataPartUuid: partitionOf(layout, 'data').guid }
   expect(() => checkKernelLayout(policy, facts, layout)).not.toThrow()
   expect(() => checkKernelLayout({ ...policy, board: { ...facts.policy, records: { ...facts.policy.records!, startSector: 262144 } } }, facts, layout)).toThrow('policy')

@@ -1164,8 +1164,8 @@ describe('smokeRun over the real register', () => {
 // bundles its own emulator
 
 describe('buildkitExec -- the register executed inside buildkit', () => {
-  const ref = 'localhost/mica-factory-root:cx3576'
-  const opts = { ref, layout: '/out/cx3576/factory-root.layout', builder: 'mica-arm64', platform: 'linux/arm64' }
+  const ref = 'localhost/mica-factory-root:fit-rockchip'
+  const opts = { ref, layout: '/out/fit-rockchip/factory-root.layout', builder: 'mica-arm64', platform: 'linux/arm64' }
 
   test('the Dockerfile runs the argv off the network and carries status, stdout and stderr out', () => {
     const text = buildkitDockerfile(ref, ['/usr/bin/crun', '--version'])
@@ -1180,7 +1180,7 @@ describe('buildkitExec -- the register executed inside buildkit', () => {
     expect(argv.slice(0, 3)).toEqual(['docker', 'buildx', 'build'])
     expect(argv[argv.indexOf('--builder') + 1]).toBe('mica-arm64')
     expect(argv[argv.indexOf('--platform') + 1]).toBe('linux/arm64')
-    expect(argv[argv.indexOf('--build-context') + 1]).toBe(`${ref}=oci-layout:///out/cx3576/factory-root.layout`)
+    expect(argv[argv.indexOf('--build-context') + 1]).toBe(`${ref}=oci-layout:///out/fit-rockchip/factory-root.layout`)
     expect(argv).toContain('--no-cache')
     expect(argv[argv.indexOf('--output') + 1]).toBe('type=local,dest=/scratch/out')
     expect(argv[argv.length - 1]).toBe('/scratch/df')

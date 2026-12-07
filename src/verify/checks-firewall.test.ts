@@ -23,13 +23,12 @@ import { describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadBoard } from './board.ts'
-import { packedRootFixture, type RootFixture } from './checks-fixture.ts'
+import { packedRootFixture, type RootFixture, FIT_ROCKCHIP_ENV } from './checks-fixture.ts'
 import { FIREWALL_CHECKS } from './checks-firewall.ts'
 import { assertRegisterWellFormed, CHECKS, type CheckCase } from './checks.ts'
-import { boardEnvPath } from './paths.ts'
 import type { CheckResult, Verdict } from './check-types.ts'
 
-const cx3576 = loadBoard(boardEnvPath('cx3576'))
+const fitRockchip = loadBoard(FIT_ROCKCHIP_ENV)
 
 /** The host path the leak test points at: on this machine, not in the fixture. */
 const HOST_ONLY = '/usr/bin/env'
@@ -62,7 +61,7 @@ async function messageOf(fx: RootFixture, id: string): Promise<string> {
  * all, including one that changed nothing.
  */
 async function mutated(id: string, mutate: (root: string) => void): Promise<RootFixture> {
-  const fx = packedRootFixture(cx3576)
+  const fx = packedRootFixture(fitRockchip)
   expect(await verdictOf(fx, id)).toBe('pass')
   mutate(fx.root)
   return fx
@@ -98,7 +97,7 @@ describe('the firewall family is in the register and can be diffed', () => {
   })
 
   test('the whole family is green on the healthy fixture', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       for (const c of FIREWALL_CHECKS) {
         const got = await c.run(fx.ctx)
@@ -114,7 +113,7 @@ describe('the firewall family is in the register and can be diffed', () => {
 
 describe('nft, the native front-end the base image carries', () => {
   test('the fixture ships it, and the verdict names the path and the mode', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       expect(await verdictOf(fx, 'packed-nft-present')).toBe('pass')
       const message = await messageOf(fx, 'packed-nft-present')
@@ -196,7 +195,7 @@ describe('nft, the native front-end the base image carries', () => {
 
 describe('nftables.service is disabled by a decision, not by an absence', () => {
   test('the fixture is green, and the verdict names the rule and its file', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       expect(await verdictOf(fx, 'packed-nftables-service-disabled')).toBe('pass')
       const message = await messageOf(fx, 'packed-nftables-service-disabled')
@@ -320,13 +319,13 @@ describe('nftables.service is disabled by a decision, not by an absence', () => 
 describe('packed-nftables-openrc-never-started', () => {
   const openrc = (fx: RootFixture): RootFixture => ({ ...fx, ctx: { ...fx.ctx, product: { ...fx.ctx.product, init: 'openrc' } } })
   test('passes on a root with no nftables script and no runlevel link', async () => {
-    const fx = openrc(packedRootFixture(cx3576))
+    const fx = openrc(packedRootFixture(fitRockchip))
     try { expect(await verdictOf(fx, 'packed-nftables-openrc-never-started')).toBe('pass') }
     finally { fx.dispose() }
   })
   test('fails, naming it, on an init script or a runlevel link', async () => {
     for (const path of ['etc/init.d/nftables', 'etc/runlevels/default/nftables']) {
-      const fx = openrc(packedRootFixture(cx3576))
+      const fx = openrc(packedRootFixture(fitRockchip))
       try {
         mkdirSync(join(fx.root, path, '..'), { recursive: true })
         writeFileSync(join(fx.root, path), '#!/sbin/openrc-run\n')

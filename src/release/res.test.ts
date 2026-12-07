@@ -60,21 +60,21 @@ test('the releases posted are the published ones with assets and a release tag, 
   const asset = [{}]
   const releases = [
     { draft: false, tag_name: 'uefi-x64.basic.20261003-0900', assets: asset },
-    { draft: false, tag_name: 'cx3576.full.20261002-1200', assets: asset },
+    { draft: false, tag_name: 'fit-rockchip.full.20261002-1200', assets: asset },
     { draft: false, tag_name: 'mini-x64.basic.20261002-1200', assets: asset },
     { draft: true, tag_name: 'uefi-x64.full.20261001-0800', assets: asset },
     { draft: false, tag_name: 'uefi-x64.full.20261001-0700', assets: [] },
     { draft: false, tag_name: 'v1.0.0', assets: asset },
   ]
-  expect(postableReleases(releases)).toEqual(['cx3576.full.20261002-1200', 'mini-x64.basic.20261002-1200', 'uefi-x64.basic.20261003-0900'])
+  expect(postableReleases(releases)).toEqual(['fit-rockchip.full.20261002-1200', 'mini-x64.basic.20261002-1200', 'uefi-x64.basic.20261003-0900'])
   expect(postableReleases(releases, 'mini-x64.basic.20261002-1200')).toEqual(['mini-x64.basic.20261002-1200'])
   expect(() => postableReleases(releases, 'uefi-x64.full.20261001-0800')).toThrow('is not a published release')
   expect(postableReleases([])).toEqual([])
 })
 
 test('the job summary has one row per release, its outcome on one line', () => {
-  const table = outcomeTable([{ release: LABEL, outcome: 'unchanged' }, { release: 'cx3576.full.20261002-1200', outcome: 'failed: a | b\nc' }], false)
+  const table = outcomeTable([{ release: LABEL, outcome: 'unchanged' }, { release: 'fit-rockchip.full.20261002-1200', outcome: 'failed: a | b\nc' }], false)
   expect(table).toContain(`| ${LABEL} | unchanged |`)
-  expect(table).toContain('| cx3576.full.20261002-1200 | failed: a \\| b c |')
+  expect(table).toContain('| fit-rockchip.full.20261002-1200 | failed: a \\| b c |')
   expect(outcomeTable([], true)).toContain('dry run (nothing posted)')
 })

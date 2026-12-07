@@ -26,7 +26,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadBoard, type Board } from './board.ts'
 import { boardsWhere, hasRadio, SHIPPED } from './board-scope.ts'
-import { packedRootFixture, type RootFixture } from './checks-fixture.ts'
+import { packedRootFixture, type RootFixture, FIT_ROCKCHIP_ENV } from './checks-fixture.ts'
 import {
   CONND_CHECKS,
   CONTRACT,
@@ -39,7 +39,7 @@ import type { CheckCase } from './checks.ts'
 import { boardEnvPath } from './paths.ts'
 import type { CheckResult, Verdict } from './check-types.ts'
 
-const cx3576 = loadBoard(boardEnvPath('cx3576'))
+const fitRockchip = loadBoard(FIT_ROCKCHIP_ENV)
 const uefiX64 = loadBoard(boardEnvPath('uefi-x64'))
 
 const WANTS = '/etc/systemd/system/local-fs.target.wants'
@@ -70,7 +70,7 @@ async function messageOf(fx: RootFixture, id: string): Promise<string> {
   return (await only(fx, id)).message
 }
 
-async function mutated(id: string, mutate: (root: string) => void, board: Board = cx3576): Promise<RootFixture> {
+async function mutated(id: string, mutate: (root: string) => void, board: Board = fitRockchip): Promise<RootFixture> {
   const fx = packedRootFixture(board)
   expect(await verdictOf(fx, id)).toBe('pass')
   mutate(fx.root)
@@ -232,7 +232,7 @@ describe('the contract, read out of the shipped reconcilers', () => {
   })
 
   test('the contract check reports the read it made, on both boards', async () => {
-    for (const board of [cx3576, uefiX64]) {
+    for (const board of [fitRockchip, uefiX64]) {
       const fx = packedRootFixture(board)
       try {
         const got = await only(fx, 'connd-contract-read')
@@ -248,7 +248,7 @@ describe('the contract, read out of the shipped reconcilers', () => {
 
 describe('the healthy image', () => {
   test('the Wi-Fi userland concludes on the radio board and SKIPS on the other', async () => {
-    for (const board of [cx3576, uefiX64]) {
+    for (const board of [fitRockchip, uefiX64]) {
       const fx = packedRootFixture(board)
       try {
         for (const c of CONND_CHECKS) {
@@ -329,7 +329,7 @@ describe('the daemons and their unit templates', () => {
     // because that is what the two real images carry. Swapping each in turn
     // must leave both green: which specifier the packager chose is not this
     // repo's business, and a port accepting one would fail a correct image.
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       rewrite(fx.root, STA_UNIT_PATH, t => t.replaceAll('%I', '%i'))
       rewrite(fx.root, AP_UNIT_PATH, t => t.replaceAll('%i', '%I'))
@@ -383,7 +383,7 @@ describe('the daemons and their unit templates', () => {
 
 describe('no second daemon unit is startable: none ships, or it is MASKED', () => {
   test('the fixture ships none, and the verdict says so', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       expect(await verdictOf(fx, 'wifi-masked-hostapd.service')).toBe('pass')
       expect(await messageOf(fx, 'wifi-masked-hostapd.service')).toContain('no hostapd.service ships')
@@ -657,7 +657,7 @@ describe('the AP hands out addresses through networkd, not a second daemon', () 
   test('a DANGLING /usr/sbin/dnsmasq reads as ABSENT', async () => {
     // The check FOLLOWS a link, as `[ -e ]` does, so a symlink to nothing is
     // absent.
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       symlinkSync('/usr/sbin/dnsmasq-real', join(fx.root, '/usr/sbin/dnsmasq'))
       expect(await verdictOf(fx, 'wifi-no-dnsmasq')).toBe('pass')
@@ -710,7 +710,7 @@ describe('the image\'s networkd namespace', () => {
   test('the sweep test is ANCHORED: a file merely CONTAINING the marker is clear', async () => {
     // An unanchored `*marker*` turns an empty marker into false
     // positives, and the repair for a false positive is to loosen the check.
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       write(fx.root, '/etc/systemd/network/10-eth-50-mica-other.network', '[Match]\n')
       expect(await verdictOf(fx, 'networkd-namespace-clear')).toBe('pass')
@@ -723,7 +723,7 @@ describe('the image\'s networkd namespace', () => {
   test('a file with the sweep PREFIX but the wrong suffix is clear', async () => {
     // is_mica_managed() is starts_with AND ends_with. network.rs would not touch
     // `50-mica-notes.txt`, so neither does this.
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       write(fx.root, '/etc/systemd/network/50-mica-eth0.network.bak', '[Match]\n')
       expect(await verdictOf(fx, 'networkd-namespace-clear')).toBe('pass')
@@ -751,7 +751,7 @@ describe('the image\'s networkd namespace', () => {
 
 describe('the image\'s fallback sorts first', () => {
   test('the shipped prefixes sort after 80-dhcp.network, on both boards', async () => {
-    for (const board of [cx3576, uefiX64]) {
+    for (const board of [fitRockchip, uefiX64]) {
       const fx = packedRootFixture(board)
       try {
         const got = await only(fx, 'networkd-fallback-sorts-first')

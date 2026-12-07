@@ -122,7 +122,7 @@ test('release preserves the build timestamp in the factory image name', () => {
   expect(readFileSync(join(inputs.out, 'SHA256SUMS'), 'utf8')).toContain(`  ${filename}\n`)
 })
 
-test.each(['disk.img', 'image.img', 'mica-cx3576-20260909-164233.img', 'mica-uefi-x64-20260230-164233.img'])(
+test.each(['disk.img', 'image.img', 'mica-fit-rockchip-20260909-164233.img', 'mica-uefi-x64-20260230-164233.img'])(
   'release refuses invalid factory image name %s', (filename) => {
     const image = join(work, filename)
     renameSync(inputs.image, image)
@@ -210,7 +210,7 @@ test('derived records cannot diverge from their measured inputs', () => {
   expect(() => gateRelease(inputs.out, keys)).toThrow('derived record')
 })
 test('firmware and evidence must match the release board', () => {
-  expect(() => assembleRelease({ ...inputs, board: 'cx3576' })).toThrow('board')
+  expect(() => assembleRelease({ ...inputs, board: 'fit-rockchip' })).toThrow('board')
   const ev = JSON.parse(readFileSync(inputs.evidence, 'utf8')); ev.bootAssurance = 'I4'; ev.evidenceRefs = [{ class: 'verity-root', ref: 'test' }]
   writeFileSync(join(work, 'evidence.json'), JSON.stringify(ev))
   expect(() => assembleRelease({ ...inputs, evidence: join(work, 'evidence.json') })).toThrow('evidence')

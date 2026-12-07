@@ -20,7 +20,7 @@ const DATA_BLOCK = 4096n
 const HASH_BLOCK = 4096n
 const PAYLOAD_BYTES = 4 * 1048576
 /** The salt both boards pin, out of the definitions rather than written down here. */
-const SALT = parseBoardEnv(readFileSync(join(REPO_ROOT, '_out/boards/cx3576/board.env'), 'utf8'), 'board.env').values.get('VERITY_SALT')!
+const SALT = parseBoardEnv(readFileSync(join(REPO_ROOT, 'tests/fixtures/boards/fit-rockchip/board.env'), 'utf8'), 'board.env').values.get('VERITY_SALT')!
 const UUID = '5ac35760-0002-4000-8000-0000000001ff'
 
 let tb: Toolbox

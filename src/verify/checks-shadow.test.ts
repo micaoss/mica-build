@@ -15,13 +15,13 @@ import { describe, expect, test } from 'bun:test'
 import { chmodSync, chownSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadBoard, type Board } from './board.ts'
-import { packedRootFixture, type RootFixture } from './checks-fixture.ts'
+import { packedRootFixture, type RootFixture, FIT_ROCKCHIP_ENV } from './checks-fixture.ts'
 import { SHADOW_CHECKS } from './checks-shadow.ts'
 import type { CheckCase } from './checks.ts'
 import { boardEnvPath } from './paths.ts'
 import type { CheckResult, Verdict } from './check-types.ts'
 
-const cx3576 = loadBoard(boardEnvPath('cx3576'))
+const fitRockchip = loadBoard(FIT_ROCKCHIP_ENV)
 const uefiX64 = loadBoard(boardEnvPath('uefi-x64'))
 
 const SHADOW = '/etc/shadow'
@@ -49,7 +49,7 @@ async function messageOf(fx: RootFixture, id: string): Promise<string> {
   return (got[0] as CheckResult).message
 }
 
-async function mutated(id: string, mutate: (root: string) => void, board: Board = cx3576): Promise<RootFixture> {
+async function mutated(id: string, mutate: (root: string) => void, board: Board = fitRockchip): Promise<RootFixture> {
   const fx = packedRootFixture(board)
   expect(await verdictOf(fx, id)).toBe('pass')
   mutate(fx.root)
@@ -68,7 +68,7 @@ function retarget(root: string, dest: string): void {
 
 describe('the healthy image', () => {
   test('every shadow check PASSES on both boards -- this family is board-unconditional', async () => {
-    for (const board of [cx3576, uefiX64]) {
+    for (const board of [fitRockchip, uefiX64]) {
       const fx = packedRootFixture(board)
       try {
         for (const c of SHADOW_CHECKS.filter(c => c.init === undefined || c.init === fx.ctx.product.init)) {
@@ -90,7 +90,7 @@ describe('the path PAM opens', () => {
     // It shadows the copy built in RAM, and a signed rootfs is byte-identical
     // across the fleet -- so it is one password on every device, unchangeable
     // because the root is read-only.
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       expect(await verdictOf(fx, 'shadow-is-symlink-to-run')).toBe('pass')
       rmSync(join(fx.root, SHADOW))
@@ -292,7 +292,7 @@ describe('no baked credential', () => {
   })
 
   test('a `*` marker passes, because it locks just as `!` does', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       rewrite(fx.root, FACTORY, t => t.replace('root:!:', 'root:*:'))
       expect(await verdictOf(fx, 'factory-shadow-root-locked')).toBe('pass')
@@ -327,7 +327,7 @@ describe('no baked credential', () => {
     //
     // Asserted here so the disagreement is recorded rather than a surprise
     // for whoever next reads either check.
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       rewrite(fx.root, FACTORY, t => t.replace('mica:!:', 'mica::'))
       expect(await verdictOf(fx, 'factory-shadow-locked')).toBe('pass')
@@ -342,7 +342,7 @@ describe('no baked credential', () => {
 
 describe('the reconcile unit and script', () => {
   test('each ordering is its own firing, named by the unit it protects', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       const got = await checkNamed('shadow-reconcile-ordered-before').run(fx.ctx)
       expect(got.map(r => r.instance)).toEqual([
@@ -356,7 +356,7 @@ describe('the reconcile unit and script', () => {
   })
 
   test('a dropped Before= fails ONE firing and names the reader that would race', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       rewrite(fx.root, REC_UNIT, t => t.replace('Before=micad.service mica-sshd.service dropbear.service\n', 'Before=mica-sshd.service dropbear.service\n'))
       const got = await checkNamed('shadow-reconcile-ordered-before').run(fx.ctx)
@@ -372,7 +372,7 @@ describe('the reconcile unit and script', () => {
   })
 
   test('an ordering against a unit NOT in the image fails: systemd drops it silently', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       rmSync(join(fx.root, '/etc/systemd/system/dropbear.service'))
       const got = await checkNamed('shadow-reconcile-ordered-before').run(fx.ctx)
@@ -390,7 +390,7 @@ describe('the reconcile unit and script', () => {
   test('the match is a whole TOKEN: Before=xmicad.serviceX does not count', async () => {
     // A substring match would accept it, and a bare search for the name would
     // accept it appearing in a comment.
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       rewrite(fx.root, REC_UNIT, t => t.replace('Before=micad.service mica-sshd.service',
         'Before=xmicad.serviceX mica-sshd.service'))
@@ -403,7 +403,7 @@ describe('the reconcile unit and script', () => {
   })
 
   test('an OpenSSH product orders mica-sshd.service alone: it carries no dropbear.service', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       rmSync(join(fx.root, '/etc/systemd/system/dropbear.service'))
       const got = await checkNamed('shadow-reconcile-ordered-before').run({ ...fx.ctx, product: { ...fx.ctx.product, ssh: 'openssh' } })
@@ -516,7 +516,7 @@ describe('the reconcile unit and script', () => {
       fx.dispose()
     }
     // A COMMENT saying it no longer does this is not a seeding.
-    const documented = packedRootFixture(cx3576)
+    const documented = packedRootFixture(fitRockchip)
     try {
       rewrite(documented.root, '/usr/lib/mica/mica-seed-state',
         t => `${t}# no /mnt/data/state/mica/shadow here: the file is built in RAM\n`)
@@ -573,7 +573,7 @@ describe('shadow-reconcile-openrc-ordered', () => {
   /** An OpenRC root's scripts: mica-openrc's reconcile in the default runlevel, and micad's SSH server (mica-ssh's
    * mica-sshd and mica-dropbear) needing it. */
   function openrcFixture(before: string, need: string): RootFixture {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     for (const dir of ['/etc/init.d', '/etc/runlevels/default']) mkdirSync(join(fx.root, dir), { recursive: true })
     writeFileSync(join(fx.root, '/etc/init.d/mica-shadow-reconcile'), `#!/sbin/openrc-run\ndepend() {\n    need mica-mounts\n    before ${before}\n}\n`)
     for (const server of ['mica-sshd', 'mica-dropbear']) writeFileSync(join(fx.root, `/etc/init.d/${server}`), `#!/sbin/openrc-run\ndepend() {\n    need ${need}\n}\n`)

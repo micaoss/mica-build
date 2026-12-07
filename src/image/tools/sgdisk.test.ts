@@ -30,8 +30,10 @@ afterAll(async () => {
   if (work !== '') rmSync(work, { recursive: true, force: true })
 }, OPEN_TIMEOUT_MS)
 
+// A board by name (boards/<board>) or a directory, such as the fit-rockchip fixture board.
+const FIT_ROCKCHIP = join(REPO_ROOT, 'tests/fixtures/boards/fit-rockchip')
 function layout(board: string): FileLayout {
-  return loadLayout(join(REPO_ROOT, 'boards', board))
+  return loadLayout(board.includes('/') ? board : join(REPO_ROOT, 'boards', board))
 }
 function specs(g: FileLayout): GptPartitionSpec[] {
   return g.partitions.map(p => ({ partnum: BigInt(p.number), startSector: BigInt(p.startSector), sizeSectors: BigInt(p.sizeSectors),
@@ -112,11 +114,11 @@ describe('against the real sgdisk for the current file layouts', () => {
     }, TOOL_TIMEOUT_MS)
   }
 
-  test('cx3576 is the board that needs -a 1, and WITHOUT it sgdisk relocates the loader and exits 0', async () => {
+  test('a rockchip FIT board is the one that needs -a 1, and WITHOUT it sgdisk relocates the loader and exits 0', async () => {
     // The failure this whole knob exists for, driven. boards/cx3576/board.env
     // puts the loader at sector 64, which is not 2048-aligned; sgdisk moves it
     // silently and the bootloader ends up outside its own partition.
-    const g = layout('cx3576')
+    const g = layout(FIT_ROCKCHIP)
     const spec = specs(g)[0]!
     expect(spec.startSector).toBe(64n)
 

@@ -4,13 +4,13 @@ import { describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadBoard, type Board } from './board.ts'
-import { packedRootFixture, type RootFixture } from './checks-fixture.ts'
+import { packedRootFixture, type RootFixture, FIT_ROCKCHIP_ENV } from './checks-fixture.ts'
 import { MQTT_CHECKS, policyRuleLines } from './checks-mqtt.ts'
 import type { CheckCase } from './checks.ts'
 import { boardEnvPath } from './paths.ts'
 import type { CheckResult, Verdict } from './check-types.ts'
 
-const cx3576 = loadBoard(boardEnvPath('cx3576'))
+const fitRockchip = loadBoard(FIT_ROCKCHIP_ENV)
 const uefiX64 = loadBoard(boardEnvPath('uefi-x64'))
 const MQTTD_UNIT = '/usr/lib/systemd/system/mica-mqttd.service'
 const MQTTD_WANTS = '/etc/systemd/system/multi-user.target.wants/mica-mqttd.service'
@@ -35,7 +35,7 @@ async function messageOf(fx: RootFixture, id: string): Promise<string> {
   return (got[0] as CheckResult).message
 }
 
-async function mutated(id: string, mutate: (root: string) => void, board: Board = cx3576): Promise<RootFixture> {
+async function mutated(id: string, mutate: (root: string) => void, board: Board = fitRockchip): Promise<RootFixture> {
   const fx = packedRootFixture(board)
   expect(await verdictOf(fx, id)).toBe('pass')
   mutate(fx.root)
@@ -67,7 +67,7 @@ function applicationPolicy(name: string): string {
 
 describe('the healthy image', () => {
   test('every MQTT check passes on both boards', async () => {
-    for (const board of [cx3576, uefiX64]) {
+    for (const board of [fitRockchip, uefiX64]) {
       const fx = packedRootFixture(board)
       try {
         // The fixture is a systemd root; a check of the other init is not run on it, as the register runs it.
@@ -162,7 +162,7 @@ describe('the MQTT/D-Bus boundary', () => {
   })
 
   test('one exact application enrollment and package policy pair passes', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       const name = 'com.mica.sensor.abc123'
       write(fx.root, `${APPLICATIONS_DIR}/${name}`, '')
@@ -183,7 +183,7 @@ describe('the MQTT/D-Bus boundary', () => {
   })
 
   test('a policy that does not let the registry probe the application fails', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       const name = 'com.mica.sensor.abc123'
       write(fx.root, `${APPLICATIONS_DIR}/${name}`, '')
@@ -199,7 +199,7 @@ describe('the MQTT/D-Bus boundary', () => {
   })
 
   test('an exact ownership grant in the default context still permits service spoofing', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       const name = 'com.mica.sensor.abc123'
       write(fx.root, `${APPLICATIONS_DIR}/${name}`, '')
@@ -280,7 +280,7 @@ describe('broker configuration and identity', () => {
 describe('mqttd-envfile-on-state-openrc', () => {
   const ENV_LINE = '[ ! -r /var/lib/mica/mqttd.env ] || . /var/lib/mica/mqttd.env'
   function openrcFixture(script: string, mounts: string, inBoot = true): RootFixture {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     for (const dir of ['/etc/init.d', '/etc/runlevels/boot']) mkdirSync(join(fx.root, dir), { recursive: true })
     writeFileSync(join(fx.root, '/etc/init.d/mica-mqttd'), `#!/sbin/openrc-run\nstart_pre() {\n    ${script}\n}\n`)
     writeFileSync(join(fx.root, '/etc/init.d/mica-mounts'), `#!/sbin/openrc-run\nstart() {\n    ${mounts}\n}\n`)

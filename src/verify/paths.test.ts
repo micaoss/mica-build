@@ -80,9 +80,9 @@ describe('the shipped boards are DISCOVERED, not written down', () => {
   }
 
   test('a board added to the directory is FOUND, with no list to update', () => {
-    const dir = tree([['cx3576', true], ['uefi-x64', true], ['zztest', true]])
+    const dir = tree([['fit-rockchip', true], ['uefi-x64', true], ['zztest', true]])
     try {
-      expect(shippedBoards(dir)).toEqual(['cx3576', 'uefi-x64', 'zztest'])
+      expect(shippedBoards(dir)).toEqual(['fit-rockchip', 'uefi-x64', 'zztest'])
     }
     finally {
       rmSync(dir, { recursive: true, force: true })
@@ -103,9 +103,9 @@ describe('the shipped boards are DISCOVERED, not written down', () => {
     // The definition file IS the board -- which is also why boardNameForPath
     // takes the name from the directory. A leftover scratch directory under
     // boards/ must not become a board the lint then fails to read.
-    const dir = tree([['cx3576', true], ['scratch', false]])
+    const dir = tree([['fit-rockchip', true], ['scratch', false]])
     try {
-      expect(shippedBoards(dir)).toEqual(['cx3576'])
+      expect(shippedBoards(dir)).toEqual(['fit-rockchip'])
     }
     finally {
       rmSync(dir, { recursive: true, force: true })
@@ -113,10 +113,10 @@ describe('the shipped boards are DISCOVERED, not written down', () => {
   })
 
   test('a FILE beside the board directories is not a board either', () => {
-    const dir = tree([['cx3576', true]])
+    const dir = tree([['fit-rockchip', true]])
     try {
       writeFileSync(join(dir, 'README.md'), '# boards\n')
-      expect(shippedBoards(dir)).toEqual(['cx3576'])
+      expect(shippedBoards(dir)).toEqual(['fit-rockchip'])
     }
     finally {
       rmSync(dir, { recursive: true, force: true })

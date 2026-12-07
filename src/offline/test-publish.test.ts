@@ -10,7 +10,7 @@ import { API, DOWNLOAD, flashInputsOf, imageId, latest, NAMESPACE, plan, publish
 const work = mkdtempSync(join(tmpdir(), 'test-publish-'))
 afterAll(() => rmSync(work, { recursive: true, force: true }))
 const sha = (b: string | Uint8Array) => createHash('sha256').update(b).digest('hex')
-const known = (p: string) => p === 'cx3576.full'
+const known = (p: string) => p === 'fit-rockchip.full'
 
 /** A hand-over directory: its files and a SHA256SUMS over them. */
 function handover(name: string, files: Record<string, string | Uint8Array>, sums = files): string {
@@ -21,11 +21,11 @@ function handover(name: string, files: Record<string, string | Uint8Array>, sums
   return dir
 }
 
-const IMG = 'mica-cx3576.full-0.0.1+git38cd20ceaf6e-1'
+const IMG = 'mica-fit-rockchip.full-0.0.1+git38cd20ceaf6e-1'
 const files = { [`${IMG}.img`]: 'raw image', [`${IMG}.img.gz`]: 'the compressed image, ten parts or so', 'MiniLoaderAll.bin': 'loader', 'verify.log': 'RESULT: PASS\n' }
 
 // A MICAUPD1 archive: a descriptor envelope (its payload unsigned here), then each object by digest and length.
-const DESCRIPTOR = { schema: 'mica/deployment/v1', product: 'cx3576.full', board: 'cx3576', arch: 'arm64', generation: 3, version: '0.0.1+git38cd20ceaf6e-1' }
+const DESCRIPTOR = { schema: 'mica/deployment/v1', product: 'fit-rockchip.full', board: 'fit-rockchip', arch: 'arm64', generation: 3, version: '0.0.1+git38cd20ceaf6e-1' }
 const OBJECTS = [new Uint8Array(Buffer.alloc(200000, 7).map((_, i) => (i * 2654435761) >>> 24)), new TextEncoder().encode('a signature')]
 function archive(): Buffer {
   const envelope = Buffer.from(JSON.stringify({ schema: 'mica/envelope/v1', keyId: 'k', payload: Buffer.from(JSON.stringify(DESCRIPTOR)).toString('base64'), signature: 's' }))
@@ -137,21 +137,21 @@ const run = (res: FakeRes, p: Plan, lines: string[] = []) =>
 
 describe('the plan', () => {
   test('the product and git id out of an image name, a kind suffix allowed', () => {
-    expect(imageId(`${IMG}.img.gz`)).toEqual({ product: 'cx3576.full', id: 'git38cd20ceaf6e', kind: '' })
+    expect(imageId(`${IMG}.img.gz`)).toEqual({ product: 'fit-rockchip.full', id: 'git38cd20ceaf6e', kind: '' })
     expect(imageId('mica-s905x5m.sd-full-0.0.1+gitc2f8e64d55d8-1.sd-boot.img.gz')).toEqual({ product: 's905x5m.sd-full', id: 'gitc2f8e64d55d8', kind: '.sd-boot' })
     expect(imageId('mica-qemu-armhf.basic-0.0.1+git0a1b-1.img.gz')).toEqual({ product: 'qemu-armhf.basic', id: 'git0a1b', kind: '' })
     expect(imageId(`${IMG}.img`)).toBeUndefined()
   })
 
   test('latest/ names drop the version and id: the images by product and kind, the small files by their own names', () => {
-    expect(stableName(`${IMG}.img.gz`)).toBe('mica-cx3576.full.img.gz')
+    expect(stableName(`${IMG}.img.gz`)).toBe('mica-fit-rockchip.full.img.gz')
     expect(stableName('mica-s905x5m.sd-full-0.0.1+gitc2f8e64d55d8-1.sd-boot.img.gz')).toBe('mica-s905x5m.sd-full.sd-boot.img.gz')
     expect(stableName('loader.bin')).toBe('loader.bin')
   })
 
   test('every listed file but the raw image, and SHA256SUMS itself, each verified', async () => {
     const p = await plan(handover('ok', files), known)
-    expect([p.product, p.id]).toEqual(['cx3576.full', 'git38cd20ceaf6e'])
+    expect([p.product, p.id]).toEqual(['fit-rockchip.full', 'git38cd20ceaf6e'])
     expect(p.files.map(f => f.name)).toEqual([`${IMG}.img.gz`, 'MiniLoaderAll.bin', 'verify.log', 'SHA256SUMS'])
   })
 
@@ -160,7 +160,7 @@ describe('the plan', () => {
     const { 'verify.log': _gone, ...without } = files
     await expect(plan(handover('missing', without, files), known)).rejects.toThrow('does not exist')
     await expect(plan(handover('unknown', files), () => false)).rejects.toThrow('is no product of this tree')
-    await expect(plan(handover('two', { ...files, 'mica-cx3576.full-0.0.1+git111111-1.img.gz': 'other' }), known)).rejects.toThrow('more than one build')
+    await expect(plan(handover('two', { ...files, 'mica-fit-rockchip.full-0.0.1+git111111-1.img.gz': 'other' }), known)).rejects.toThrow('more than one build')
   })
 
   test('a full image whose flash holds a local build input (a vendor region) is refused; its update archive alone is not', async () => {
@@ -172,10 +172,10 @@ describe('the plan', () => {
   })
 
   test('a flash record in the hand-over that names an input refuses the image too, whatever the tree says', async () => {
-    const record = JSON.stringify({ schema: 'mica/flash-image/v1', board: 'cx3576', eraseBlock: 131072, rawBlocks: 22, inputs: [{ region: 'vendor', variable: 'MICA_X_VENDOR_FILE', sha256: 'a'.repeat(64) }] })
+    const record = JSON.stringify({ schema: 'mica/flash-image/v1', board: 'fit-rockchip', eraseBlock: 131072, rawBlocks: 22, inputs: [{ region: 'vendor', variable: 'MICA_X_VENDOR_FILE', sha256: 'a'.repeat(64) }] })
     await expect(plan(handover('record', { ...files, [`${IMG}.flash.json`]: record }), known, () => [])).rejects.toThrow('the local build input vendor (MICA_X_VENDOR_FILE)')
-    const empty = JSON.stringify({ schema: 'mica/flash-image/v1', board: 'cx3576', eraseBlock: 131072, rawBlocks: 22, inputs: [] })
-    expect((await plan(handover('record-empty', { ...files, [`${IMG}.flash.json`]: empty }), known, () => [])).product).toBe('cx3576.full')
+    const empty = JSON.stringify({ schema: 'mica/flash-image/v1', board: 'fit-rockchip', eraseBlock: 131072, rawBlocks: 22, inputs: [] })
+    expect((await plan(handover('record-empty', { ...files, [`${IMG}.flash.json`]: empty }), known, () => [])).product).toBe('fit-rockchip.full')
   })
 
   test('the flash inputs of a product come from its board flash.tsv: the ssd202d vendor region, none for a board without one', () => {
@@ -187,16 +187,16 @@ describe('the plan', () => {
 
 describe('the update source', () => {
   test('the manifest, the release document over every object, the descriptor, the objects and their indexes', () => {
-    const base = `${DOWNLOAD}/test/cx3576.full/git38cd20ceaf6e/`, tree = updateTree(archive(), base)
+    const base = `${DOWNLOAD}/test/fit-rockchip.full/git38cd20ceaf6e/`, tree = updateTree(archive(), base)
     const id = componentId(DESCRIPTOR), at = (name: string) => tree.find(t => t.name === name)!.bytes
     expect(tree.map(t => t.name).sort()).toEqual([...OBJECTS.flatMap(o => [`objects/${sha(o)}`, `objects/${sha(o)}.index`]),
       `releases/${id}/deployment.json`, `releases/${id}/index.json`, 'v1/manifest.json'].sort())
     const manifest = new TextDecoder().decode(at('v1/manifest.json')), release = new TextDecoder().decode(at(`releases/${id}/index.json`))
     expect(canonicalJson(JSON.parse(manifest))).toBe(manifest)
     expect(JSON.parse(manifest)).toEqual({ schema: 'mica/catalog/v1', revision: 1, baseUrl: base, sets: [],
-      products: [{ product: 'cx3576.full', board: 'cx3576', latest: { id, generation: 3, notes: '', path: `releases/${id}/index.json` } }] })
+      products: [{ product: 'fit-rockchip.full', board: 'fit-rockchip', latest: { id, generation: 3, notes: '', path: `releases/${id}/index.json` } }] })
     const envelope = at(`releases/${id}/deployment.json`)
-    expect(JSON.parse(release)).toEqual({ schema: 'mica/release/v1', baseUrl: base, id, product: 'cx3576.full', board: 'cx3576', generation: 3, notes: '',
+    expect(JSON.parse(release)).toEqual({ schema: 'mica/release/v1', baseUrl: base, id, product: 'fit-rockchip.full', board: 'fit-rockchip', generation: 3, notes: '',
       deployment: { path: `releases/${id}/deployment.json`, sha256: sha(envelope), bytes: envelope.length },
       objects: OBJECTS.map(o => ({ sha256: sha(o), bytes: o.length, path: `objects/${sha(o)}` })) })
     for (const o of OBJECTS) expect(Buffer.from(at(`objects/${sha(o)}`)).equals(Buffer.from(o))).toBe(true)
@@ -210,7 +210,7 @@ describe('the update source', () => {
     expect(p.files.map(f => f.name)).not.toContain(`${IMG}.micaupd`)
     expect(p.update?.name).toBe(`${IMG}.micaupd`)
     const urls = await run(res, p, lines)
-    const id = componentId(DESCRIPTOR), dir = 'cx3576.full/git38cd20ceaf6e'
+    const id = componentId(DESCRIPTOR), dir = 'fit-rockchip.full/git38cd20ceaf6e'
     expect(res.batches).toHaveLength(1)
     const paths = res.batches[0]!.objects.map(o => o.path)
     expect(paths).not.toContain(`${dir}/${IMG}.micaupd`)
@@ -222,7 +222,7 @@ describe('the update source', () => {
     expect(urls).toContain(`${DOWNLOAD}/test/${dir}/ (update source)`)
     // An update archive alone (no image: one whose bytes may not be published) names the build itself.
     const alone = await plan(handover('update-only', { [`${IMG}.micaupd`]: new Uint8Array(archive()), 'verify.log': 'RESULT: PASS\n' }), known)
-    expect([alone.product, alone.id, alone.update?.name]).toEqual(['cx3576.full', 'git38cd20ceaf6e', `${IMG}.micaupd`])
+    expect([alone.product, alone.id, alone.update?.name]).toEqual(['fit-rockchip.full', 'git38cd20ceaf6e', `${IMG}.micaupd`])
     expect(alone.files.map(f => f.name)).toEqual(['verify.log', 'SHA256SUMS'])
     await expect(plan(handover('nothing', { 'verify.log': 'RESULT: PASS\n' }), known)).rejects.toThrow('lists no image')
     await expect(plan(handover('two-archives', { ...files, [`${IMG}.micaupd`]: 'a', [`${IMG}.root.micaupd`]: 'b' }), known)).rejects.toThrow('more than one update archive')
@@ -238,22 +238,22 @@ describe('the publication', () => {
     expect(res.log.filter(l => l.startsWith(`PUT /res/uploads/${gz.id}/`))).toEqual([...Array(gz.parts).keys()].map(i => `PUT /res/uploads/${gz.id}/parts/${i + 1}`))
     expect(res.batches).toHaveLength(1)
     expect(res.batches[0]!.objects.map(o => o.path)).toEqual([
-      `cx3576.full/git38cd20ceaf6e/${IMG}.img.gz`, 'cx3576.full/git38cd20ceaf6e/MiniLoaderAll.bin', 'cx3576.full/git38cd20ceaf6e/verify.log',
-      'cx3576.full/git38cd20ceaf6e/SHA256SUMS', 'cx3576.full/latest/SHA256SUMS', 'cx3576.full/latest/ID'])
+      `fit-rockchip.full/git38cd20ceaf6e/${IMG}.img.gz`, 'fit-rockchip.full/git38cd20ceaf6e/MiniLoaderAll.bin', 'fit-rockchip.full/git38cd20ceaf6e/verify.log',
+      'fit-rockchip.full/git38cd20ceaf6e/SHA256SUMS', 'fit-rockchip.full/latest/SHA256SUMS', 'fit-rockchip.full/latest/ID'])
     expect(res.batches[0]!.aliases).toEqual([
-      { path: 'cx3576.full/latest/mica-cx3576.full.img.gz', target: `cx3576.full/git38cd20ceaf6e/${IMG}.img.gz` },
-      { path: 'cx3576.full/latest/MiniLoaderAll.bin', target: 'cx3576.full/git38cd20ceaf6e/MiniLoaderAll.bin' },
-      { path: 'cx3576.full/latest/verify.log', target: 'cx3576.full/git38cd20ceaf6e/verify.log' },
+      { path: 'fit-rockchip.full/latest/mica-fit-rockchip.full.img.gz', target: `fit-rockchip.full/git38cd20ceaf6e/${IMG}.img.gz` },
+      { path: 'fit-rockchip.full/latest/MiniLoaderAll.bin', target: 'fit-rockchip.full/git38cd20ceaf6e/MiniLoaderAll.bin' },
+      { path: 'fit-rockchip.full/latest/verify.log', target: 'fit-rockchip.full/git38cd20ceaf6e/verify.log' },
     ])
-    expect(new TextDecoder().decode(res.objects.get('cx3576.full/latest/ID')!.bytes)).toBe('git38cd20ceaf6e\n')
+    expect(new TextDecoder().decode(res.objects.get('fit-rockchip.full/latest/ID')!.bytes)).toBe('git38cd20ceaf6e\n')
     // latest/SHA256SUMS: the stable names, each at the bytes its alias reaches.
-    expect(new TextDecoder().decode(res.objects.get('cx3576.full/latest/SHA256SUMS')!.bytes)).toBe(
-      `${sha(files[`${IMG}.img.gz`])}  mica-cx3576.full.img.gz\n${sha('loader')}  MiniLoaderAll.bin\n${sha('RESULT: PASS\n')}  verify.log\n`)
-    expect(latest(p).sums).toBe(new TextDecoder().decode(res.objects.get('cx3576.full/latest/SHA256SUMS')!.bytes))
-    expect(Buffer.from(res.objects.get(`cx3576.full/git38cd20ceaf6e/${IMG}.img.gz`)!.bytes).toString()).toBe(files[`${IMG}.img.gz`])
-    expect(urls).toContain(`${DOWNLOAD}/test/cx3576.full/git38cd20ceaf6e/${IMG}.img.gz`)
-    expect(urls).toContain(`${SITE}/test/cx3576.full/latest/mica-cx3576.full.img.gz`)
-    expect(urls).toContain(`${DOWNLOAD}/test/cx3576.full/latest/SHA256SUMS`)
+    expect(new TextDecoder().decode(res.objects.get('fit-rockchip.full/latest/SHA256SUMS')!.bytes)).toBe(
+      `${sha(files[`${IMG}.img.gz`])}  mica-fit-rockchip.full.img.gz\n${sha('loader')}  MiniLoaderAll.bin\n${sha('RESULT: PASS\n')}  verify.log\n`)
+    expect(latest(p).sums).toBe(new TextDecoder().decode(res.objects.get('fit-rockchip.full/latest/SHA256SUMS')!.bytes))
+    expect(Buffer.from(res.objects.get(`fit-rockchip.full/git38cd20ceaf6e/${IMG}.img.gz`)!.bytes).toString()).toBe(files[`${IMG}.img.gz`])
+    expect(urls).toContain(`${DOWNLOAD}/test/fit-rockchip.full/git38cd20ceaf6e/${IMG}.img.gz`)
+    expect(urls).toContain(`${SITE}/test/fit-rockchip.full/latest/mica-fit-rockchip.full.img.gz`)
+    expect(urls).toContain(`${DOWNLOAD}/test/fit-rockchip.full/latest/SHA256SUMS`)
   })
 
   test('resumed: a part whose answer was lost goes on from the status, a part res failed is sent again', async () => {
@@ -266,7 +266,7 @@ describe('the publication', () => {
       return u?.id === 'u1' && what === 'part 2' ? 'network-after' : u?.id === 'u1' && what === 'part 3' ? 'part-failed' : undefined
     }
     await run(res, p, lines)
-    expect(Buffer.from(res.objects.get(`cx3576.full/git38cd20ceaf6e/${IMG}.img.gz`)!.bytes).toString()).toBe(files[`${IMG}.img.gz`])
+    expect(Buffer.from(res.objects.get(`fit-rockchip.full/git38cd20ceaf6e/${IMG}.img.gz`)!.bytes).toString()).toBe(files[`${IMG}.img.gz`])
     expect(res.log).toContain('GET /res/uploads/u1')
     expect(res.log.filter(l => l === 'PUT /res/uploads/u1/parts/2')).toHaveLength(1)
     expect(res.log.filter(l => l === 'PUT /res/uploads/u1/parts/3')).toHaveLength(2)
@@ -294,7 +294,7 @@ describe('the publication', () => {
   test('refused when a latest alias does not redirect to the id\'s file', async () => {
     const res = new FakeRes(), p = await plan(handover('alias', files), known)
     res.fault = what => (what === 'alias' ? 'stale' : undefined)
-    await expect(run(res, p)).rejects.toThrow('not a redirect to /test/cx3576.full/git38cd20ceaf6e/')
+    await expect(run(res, p)).rejects.toThrow('not a redirect to /test/fit-rockchip.full/git38cd20ceaf6e/')
   })
 
   test('refused when the download host does not serve the bytes', async () => {

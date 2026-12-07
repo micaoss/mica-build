@@ -7,13 +7,13 @@ import { EVERY_FEATURE, PRODUCT_CONF, parseProductConf, readProductConf } from '
 import { SHIPPED } from './board-scope.ts'
 import { verdict } from './verdict.ts'
 
-const CONF = 'PRODUCT=cx3576.dev\nBOARD=cx3576\nPROFILE=dev\nFEATURES="micad mqtt containers wifi bluetooth"\nCOMPONENTS=""\n'
+const CONF = 'PRODUCT=fit-rockchip.dev\nBOARD=fit-rockchip\nPROFILE=dev\nFEATURES="micad mqtt containers wifi bluetooth"\nCOMPONENTS=""\n'
 
 describe('product.conf', () => {
   test('is read as the product, its features and its components', () => {
     const p = parseProductConf(CONF)
-    expect(p.name).toBe('cx3576.dev')
-    expect(p.board).toBe('cx3576')
+    expect(p.name).toBe('fit-rockchip.dev')
+    expect(p.board).toBe('fit-rockchip')
     expect([...p.features].sort()).toEqual(['bluetooth', 'containers', 'micad', 'mqtt', 'wifi'])
     expect(p.components.size).toBe(0)
   })
@@ -40,12 +40,12 @@ describe('product.conf', () => {
     expect(parseProductConf(`${CONF}SSH=on\n`).sshOn).toBe(false)
   })
   test('names its claim policy where it carries one', () => {
-    expect(parseProductConf(`${CONF}CLAIM_DEVICE_CODE=off\n`).name).toBe('cx3576.dev')
-    expect(parseProductConf(`${CONF}CLAIM_DEVICE_CODE=required\n`).name).toBe('cx3576.dev')
+    expect(parseProductConf(`${CONF}CLAIM_DEVICE_CODE=off\n`).name).toBe('fit-rockchip.dev')
+    expect(parseProductConf(`${CONF}CLAIM_DEVICE_CODE=required\n`).name).toBe('fit-rockchip.dev')
   })
   test('names its mDNS and SSDP settings where it carries them', () => {
-    expect(parseProductConf(`${CONF}MDNS=off\nSSDP=on\n`).name).toBe('cx3576.dev')
-    expect(parseProductConf(`${CONF}CLOUD_ADMINS=on\n`).name).toBe('cx3576.dev')
+    expect(parseProductConf(`${CONF}MDNS=off\nSSDP=on\n`).name).toBe('fit-rockchip.dev')
+    expect(parseProductConf(`${CONF}CLOUD_ADMINS=on\n`).name).toBe('fit-rockchip.dev')
   })
   test('the minimal image selects nothing', () => {
     expect(parseProductConf(CONF.replace(/FEATURES=.*/, 'FEATURES=""')).features.size).toBe(0)
@@ -72,7 +72,7 @@ describe('product.conf', () => {
       expect(() => readProductConf(fx.root)).toThrow('composed by another composer')
       mkdirSync(join(fx.root, 'usr/lib/mica'), { recursive: true })
       writeFileSync(join(fx.root, PRODUCT_CONF), CONF)
-      expect(readProductConf(fx.root).name).toBe('cx3576.dev')
+      expect(readProductConf(fx.root).name).toBe('fit-rockchip.dev')
     }
     finally { fx.dispose() }
   })

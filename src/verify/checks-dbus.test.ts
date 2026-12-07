@@ -4,13 +4,13 @@ import { describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadBoard, type Board } from './board.ts'
-import { packedRootFixture, type RootFixture } from './checks-fixture.ts'
+import { packedRootFixture, type RootFixture, FIT_ROCKCHIP_ENV } from './checks-fixture.ts'
 import { DBUS_CHECKS, policyFacts, policyTags, stripXmlComments } from './checks-dbus.ts'
 import type { CheckCase } from './checks.ts'
 import { boardEnvPath } from './paths.ts'
 import type { CheckResult, Verdict } from './check-types.ts'
 
-const cx3576 = loadBoard(boardEnvPath('cx3576'))
+const fitRockchip = loadBoard(FIT_ROCKCHIP_ENV)
 const uefiX64 = loadBoard(boardEnvPath('uefi-x64'))
 const MICAD_POLICY = '/usr/share/dbus-1/system.d/com.mica.micad.conf'
 const MICAD_UNIT = '/usr/lib/systemd/system/micad.service'
@@ -34,7 +34,7 @@ async function messageOf(fx: RootFixture, id: string): Promise<string> {
   return (got[0] as CheckResult).message
 }
 
-async function mutated(id: string, mutate: (root: string) => void, board: Board = cx3576): Promise<RootFixture> {
+async function mutated(id: string, mutate: (root: string) => void, board: Board = fitRockchip): Promise<RootFixture> {
   const fx = packedRootFixture(board)
   expect(await verdictOf(fx, id)).toBe('pass')
   mutate(fx.root)
@@ -52,7 +52,7 @@ function write(root: string, path: string, content: string): void {
 
 describe('the healthy image', () => {
   test('every D-Bus check concludes on both boards and only bluez skips', async () => {
-    for (const board of [cx3576, uefiX64]) {
+    for (const board of [fitRockchip, uefiX64]) {
       const fx = packedRootFixture(board)
       try {
         for (const c of DBUS_CHECKS) {
@@ -163,7 +163,7 @@ describe('application names require exact package grants', () => {
   }
 
   test('a prefix example inside a comment is not a live grant', async () => {
-    const fx = packedRootFixture(cx3576)
+    const fx = packedRootFixture(fitRockchip)
     try {
       write(fx.root, '/etc/dbus-1/system.d/comment.conf',
         '<busconfig><!-- <allow own_prefix="com.mica"/> --></busconfig>\n')

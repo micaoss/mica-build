@@ -43,7 +43,7 @@ describe('the argv shape, without a disk', () => {
       .toEqual(['dd', 'if=boot-a.img', 'of=disk.img', 'bs=1M', 'seek=18', 'conv=notrunc,sparse', 'status=none'])
   })
 
-  test('cx3576 writes its loader in SECTORS, and conv is not normalised across callers', () => {
+  test('a rockchip FIT board writes its loader in SECTORS, and conv is not normalised across callers', () => {
     // the cx3576 assembly contract: bs=512 seek=64 conv=notrunc,sparse.
     // the uefi-x64 assembly contract: bs=1M conv=notrunc -- no sparse. They agree on the
     // bytes for an already-zero target and this layer does not choose for them.
