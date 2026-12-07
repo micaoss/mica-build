@@ -99,6 +99,17 @@ describe('a tampered bundle that agrees with its own record is refused against t
     selfConsistent({ release: '', sourceDateEpoch: 1 })
     expect(() => checkBundle(dir, expectation)).toThrow('sourceDateEpoch 1, not 1577836800')
   })
+  test('E5: a FIT board\'s fetched control FDT requires exactly the workspace\'s boot keys', () => {
+    const fixture = (f: string) => join(import.meta.dir, '../../tests/fixtures/fit-trust', f)
+    const a = readFileSync(fixture('a.crt'), 'utf8'), b = readFileSync(fixture('b.crt'), 'utf8')
+    selfConsistent({})
+    expect(checkBundle(dir, { ...expectation, fitTrust: { dtb: fixture('one.dtb'), certificates: a } }).product).toBe('b.basic')
+    expect(checkBundle(dir, { ...expectation, fitTrust: { dtb: fixture('two.dtb'), certificates: a + b } }).product).toBe('b.basic')
+    expect(() => checkBundle(dir, { ...expectation, fitTrust: { dtb: fixture('one.dtb'), certificates: b } })).toThrow('FIT trust: its control FDT embeds key-')
+    expect(() => checkBundle(dir, { ...expectation, fitTrust: { dtb: fixture('two.dtb'), certificates: a } })).toThrow('FIT trust: its control FDT embeds key-')
+    expect(() => checkBundle(dir, { ...expectation, fitTrust: { dtb: fixture('a.crt'), certificates: a } })).toThrow('Not a flattened device tree')
+    expect(() => checkBundle(dir, { ...expectation, fitTrust: { dtb: join(work, 'u-boot.dtb'), certificates: a } })).toThrow('the fetched board carries no')
+  })
 })
 afterEach(() => rmSync(work, { recursive: true, force: true }))
 

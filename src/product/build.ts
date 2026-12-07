@@ -339,7 +339,7 @@ export async function build(o: Options): Promise<void> {
   const bundleDir = split === undefined ? join(out, 'bundle') : resolve(split.dir)
   // The fetched board's files assembly reads besides the bundle: they are named in bundle.json and held to it.
   // The policy's inputs too: the board's watchdog and encryption facts and the product's own declarations.
-  const boardFiles = () => Object.fromEntries([...['board.env', 'images.tsv', 'layout.tsv', 'flash.tsv', 'watchdog.env', 'data-encryption.env',
+  const boardFiles = () => Object.fromEntries([...['board.env', 'images.tsv', 'layout.tsv', 'flash.tsv', 'watchdog.env', 'data-encryption.env', 'uboot/u-boot.dtb',
     ...(p.storageLayout ? [`layout-${p.storageLayout}.tsv`] : [])].map(f => join(p.boardDir, f)), join(productDir(o.name), 'product.env')]
     .filter(f => existsSync(f)).map(f => [relative(REPO_ROOT, f), sha256(f)]))
   const trust = () => trustOf(signing, modules?.certificate)
@@ -362,10 +362,14 @@ export async function build(o: Options): Promise<void> {
     if (modules === undefined) return undefined
     return readFileSync(join(signing, 'verity/signer.cert.pem'), 'utf8') + readFileSync(modules.certificate, 'utf8')
   }
+  // A FIT board that verifies its boot object holds its fetched U-Boot's control FDT to the workspace's boot certificate.
+  const fitTrust = () => facts.fit !== undefined && facts.bootTrust === 'fit'
+    ? { dtb: join(p.boardDir, 'uboot/u-boot.dtb'), certificates: readFileSync(join(signing, 'boot/signer.cert.pem'), 'utf8') }
+    : undefined
   const checked = () => refusing(() => checkBundle(bundleDir, { product: o.name, board: p.board, grade: gradeOf(signing), trust: trust(), boardFiles: boardFiles(),
-    locks: treeDigests(REPO_ROOT, 'locks'), policy: expectedPolicy(), trustedKeys: trustedKeys() }))
+    locks: treeDigests(REPO_ROOT, 'locks'), policy: expectedPolicy(), trustedKeys: trustedKeys(), fitTrust: fitTrust() }))
   const record = split?.step === 'assemble' ? checked() : undefined
-  if (record !== undefined) say(`bundle: files, toBeSigned, grade, trust, board files; E1 locks, E2 policy, E3 trusted keys, E4 stamp: PASS (${bundleDir})`)
+  if (record !== undefined) say(`bundle: files, toBeSigned, grade, trust, board files; E1 locks, E2 policy, E3 trusted keys, E4 stamp, E5 FIT trust: PASS (${bundleDir})`)
   const version = record !== undefined ? record.version : o.stamp === '' ? treeVersion(REPO_ROOT) : o.stamp
   const release = record !== undefined ? record.release : o.release
   if (record !== undefined && release !== '') {

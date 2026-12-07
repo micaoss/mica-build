@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { canonicalJson } from '../image/components.ts'
+import { fitTrustMismatch } from '../image/fit-trust.ts'
 import { signsModules } from '../image/module-signing.ts'
 
 export const BUNDLE_SCHEMA = 'mica/bundle/v1'
@@ -122,6 +123,9 @@ export interface AssemblyExpectation {
   /** The certificates a module-signing kernel must embed, in the kernel build's order (the verity certificate,
    *  then the module certificate); undefined when the workspace has no module certificate. */
   trustedKeys?: string
+  /** A FIT board that verifies its boot object: the fetched U-Boot's control FDT and the workspace's boot
+   *  certificates, which it must require exactly; undefined on a board without FIT trust. */
+  fitTrust?: { dtb: string, certificates: string }
   /** The packager image's inputs digest; undefined to check it later, once the image is built. */
   packager?: string
 }
@@ -130,7 +134,8 @@ export interface AssemblyExpectation {
  * The bundle in `dir`, checked before any key is opened: its record for `expect`'s product and board; every file
  * hashed and compared with `files` (none missing, none extra, none changed); every toBeSigned entry derived again
  * from the bytes; its grade, its trust digests and the fetched board's files against the workspace's; its locks, its
- * boot policy and a module-signing kernel's embedded certificates against what the workspace derives; its stamp's
+ * boot policy, a module-signing kernel's embedded certificates and a FIT board's required boot keys against what
+ * the workspace derives; its stamp's
  * coherence; and the packager. The record is only a claim: a bundle rewritten to agree with itself still meets the
  * workspace's own values here. Every refusal names the bundle, the entry and both values.
  */
@@ -177,6 +182,16 @@ export function checkBundle(dir: string, expect: AssemblyExpectation): BundleRec
     const embedded = existsSync(join(dir, 'kernel/trusted-keys.pem')) ? readFileSync(join(dir, 'kernel/trusted-keys.pem'), 'utf8') : undefined
     const digest = (text: string | undefined) => text === undefined ? 'none' : createHash('sha256').update(text).digest('hex')
     if (embedded === undefined || embedded !== expect.trustedKeys) refuse(`kernel trusted-keys.pem: the bundle's ${digest(embedded)}, the workspace's certificates ${digest(expect.trustedKeys)}`)
+  }
+  // The U-Boot a FIT board boots through requires exactly the workspace's boot keys, the ones assembly signs the FIT
+  // with (E5): read from the fetched control FDT itself, which its loader embeds.
+  if (expect.fitTrust !== undefined) {
+    const { dtb, certificates } = expect.fitTrust
+    if (!existsSync(dtb)) refuse(`the fetched board carries no ${dtb}, the control FDT its FIT trust is read from`)
+    let why: string | undefined
+    try { why = fitTrustMismatch(readFileSync(dtb), certificates) }
+    catch (e) { why = `${dtb}: ${e instanceof Error ? e.message : String(e)}` }
+    if (why !== undefined) refuse(`FIT trust: ${why}`)
   }
   // The stamp is assembly's to reproduce (E4).
   if (record.sourceDateEpoch !== SOURCE_DATE_EPOCH) refuse(`sourceDateEpoch ${record.sourceDateEpoch}, not ${SOURCE_DATE_EPOCH}`)

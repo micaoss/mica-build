@@ -85,7 +85,10 @@ Before it opens a key, `--assemble` (`checkBundle`, src/product/bundle.ts):
    entry derived and not recorded. The list is a claim to check, never an input.
 4. Refuses a `grade` the signing workspace is not (a release workspace has no GENERATED marker), any `trust` digest
    that is not the workspace's own public certificate or key (a domain on one side only included), and any
-   `boardFiles` digest that is not the fetched board's.
+   `boardFiles` digest that is not the fetched board's. On a FIT board that verifies its boot object (`BOOT_TRUST`
+   fit), it also refuses a fetched U-Boot control FDT (`uboot/u-boot.dtb`, a `boardFiles` entry) whose
+   `/signature/key-*` nodes are not exactly the workspace's boot certificates, each property as `fdt_add_pubkey`
+   derives it from the certificate (E5, src/image/fit-trust.ts).
 5. Builds the packager image and refuses a `tools.packager` digest other than its inputs digest.
 
 Every refusal names the bundle, the entry and both digests. Only then does it sign, in the order of the table above,
