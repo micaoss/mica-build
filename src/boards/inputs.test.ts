@@ -46,3 +46,13 @@ test('the driver certificate is an input of a module-signing kernel, and of no o
   expect(hash('uefi-x64', 'kernel', undefined, { ...certs, module })).not.toBe(hash('uefi-x64', 'kernel', undefined, { ...certs, module: cert }))
   expect(manifest('cx3576', 'kernel', undefined, { ...certs, module }).some(l => l.startsWith('cert module '))).toBe(false)
 })
+
+test('a board with its own upstream lock takes its trees from it, and the root\'s lock pins none of them', () => {
+  const own = (b: string) => readFileSync(join(import.meta.dir, '../../boards', b, 'locks/upstream.lock'), 'utf8').split('\n').filter(l => l.startsWith('git\t'))
+  const root = readFileSync(join(import.meta.dir, '../../locks/upstream.lock'), 'utf8')
+  for (const [b, component, trees] of [['mini-x64', 'kernel', ['kernel']], ['cx3576', 'uboot', ['uboot', 'rkbin']]] as const) {
+    const lines = manifest(b, component, undefined, { ...certs, module: certs.verity }).filter(l => l.startsWith('pin git-'))
+    expect(lines).toEqual(trees.map(t => own(b).find(r => r.split('\t')[1] === `${b}-${t}`)!.split('\t')).map(r => `pin git-${r[1]!.slice(b.length + 1)} ${r[2]} ${r[3]} ${r[4]}`).sort())
+    for (const t of trees) expect(root).not.toContain(`\t${b}-${t}\t`)
+  }
+})

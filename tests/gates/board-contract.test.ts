@@ -60,6 +60,32 @@ describe('each refusal fires on its one defect', () => {
     if (message === undefined) expect(fails).toEqual([])
     else expect(fails.some(f => f.includes(message)), `wanted a refusal containing "${message}"; got ${JSON.stringify(fails)}`).toBe(true)
   })
+  // A board with its own upstream lock (mica-build-tools:docs/spec/release-lock.md 4.1.2): its trees are pinned
+  // there and only there, under the board's name.
+  const ownLock = (d: string, edit: (text: string) => string) => writeFileSync(join(d, 'locks/upstream.lock'), edit(readFileSync(join(d, 'locks/upstream.lock'), 'utf8')))
+  const kernelRow = () => readFileSync(join(REPO_ROOT, 'boards/mini-x64/locks/upstream.lock'), 'utf8').split('\n').find(l => l.startsWith('git\tmini-x64-kernel\t'))!
+  test.each([
+    ['the healthy copy', () => {}, undefined],
+    ['its tree missing from its own lock', (d: string) => ownLock(d, t => t.replace(/^git\tmini-x64-kernel\t.*\n/m, '')), 'boards/mini-x64/locks/upstream.lock pins no git tree mini-x64-kernel'],
+    ['a row not named after the board', (d: string) => ownLock(d, t => `${t}${kernelRow().replace('mini-x64-kernel', 'shared-kernel')}\n`), 'pins shared-kernel; a board\'s own lock names its rows after the board'],
+  ] as const)('own lock: %s', (_what, defect, message) => {
+    const d = fresh('mini-x64')
+    defect(d)
+    const fails = contract('mini-x64', root)
+    if (message === undefined) expect(fails).toEqual([])
+    else expect(fails.some(f => f.includes(message)), `wanted a refusal containing "${message}"; got ${JSON.stringify(fails)}`).toBe(true)
+  })
+  // No fallback: the tree pinned in the root's lock alone does not satisfy a board that has its own.
+  test('own lock: the root\'s row is no fallback', () => {
+    const d = fresh('mini-x64')
+    const rootLock = join(root, 'locks/upstream.lock'), kept = readFileSync(rootLock, 'utf8')
+    try {
+      writeFileSync(rootLock, kept.replace(/^git\tqemu-armhf-kernel\t/m, `${kernelRow()}\ngit\tqemu-armhf-kernel\t`))
+      ownLock(d, t => t.replace(/^git\tmini-x64-kernel\t.*\n/m, ''))
+      expect(contract('mini-x64', root).some(f => f.includes('boards/mini-x64/locks/upstream.lock pins no git tree mini-x64-kernel'))).toBe(true)
+    }
+    finally { writeFileSync(rootLock, kept) }
+  })
   // A ubi board: its flash.tsv is its storage, its canonical image the raw flash image.
   const images = (d: string, from: RegExp, to: string) => writeFileSync(join(d, 'images.tsv'), readFileSync(join(d, 'images.tsv'), 'utf8').replace(from, to))
   test.each([

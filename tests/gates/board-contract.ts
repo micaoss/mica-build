@@ -167,9 +167,21 @@ export function contract(board: string, root = REPO_ROOT): string[] {
     for (const f of ['bsp.env', 'kernel/configure.sh', 'kernel/build.sh', 'loader/Dockerfile']) if (!existsSync(join(dir, f))) fail(`${rel}/${f} is missing; a FIT board carries its own kernel and U-Boot build`)
     trees.push(`${board}-uboot`)
   }
+  // The nearest upstream lock pins them (mica-build-tools:docs/spec/release-lock.md 4.1.2): the board's own
+  // locks/upstream.lock when it has one, and then nothing of the root's; its rows carry the board's name, a shared row
+  // copied under it, so the board leaves with everything it reads.
+  const own = join(dir, 'locks', 'upstream.lock')
+  const lock = existsSync(own) ? own : join(root, 'locks', 'upstream.lock')
+  const lockRel = existsSync(own) ? `${rel}/locks/upstream.lock` : 'locks/upstream.lock'
   for (const tree of trees) {
-    try { gitField(join(root, 'locks', 'upstream.lock'), tree, 'commit') }
-    catch { fail(`locks/upstream.lock pins no git tree ${tree}; a board's kernel and U-Boot sources are pinned there`) }
+    try { gitField(lock, tree, 'commit') }
+    catch { fail(`${lockRel} pins no git tree ${tree}; a board's kernel and U-Boot sources are pinned in its nearest upstream lock`) }
+  }
+  if (existsSync(own)) {
+    for (const line of readFileSync(own, 'utf8').split('\n')) {
+      const name = line.startsWith('#') ? '' : (line.split('\t')[1] ?? '')
+      if (name !== '' && !name.startsWith(`${board}-`)) fail(`${lockRel} pins ${name}; a board's own lock names its rows after the board (a shared row is copied as ${board}-<name>)`)
+    }
   }
   if (existsSync(join(dir, 'Makefile')) && /^[ \t]*-?include[ \t]+\.\.\//m.test(readFileSync(join(dir, 'Makefile'), 'utf8'))) fail(`${rel}/Makefile includes a file outside the board`)
 

@@ -1,0 +1,6 @@
+# mica-lock v1
+# locks/upstream.lock of the board mini-x64: the third-party trees its kernel build from (mica-build-tools:
+# docs/spec/release-lock.md 4.1, a nested upstream lock under 4.1.2). While the board lives in mica-build this is
+# boards/mini-x64/locks/upstream.lock, read by its Makefile through bin/mica-tools upstream get; its own repository
+# keeps it as locks/upstream.lock, byte for byte. The board resolves its rows here and nowhere else.
+git	mini-x64-kernel	https://github.com/micaoss/mica-linux.git	mica/general-20261207	cc2f9cbbc66422c67d8a282cf2c11f6d0e28ea80

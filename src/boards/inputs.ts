@@ -73,7 +73,10 @@ export function manifest(name: string, component: string, records: Records = loc
   const b = `boards/${name}`
   const boardEnv = readFileSync(join(REPO_ROOT, b, 'board.env'), 'utf8')
   const envValue = (key: string) => `env ${key} ${boardEnv.split('\n').filter(l => l.startsWith(`${key}=`)).map(l => l.slice(key.length + 1)).join('\n')}`
-  const upstream = readFileSync(join(REPO_ROOT, 'locks/upstream.lock'), 'utf8').split('\n').map(l => l.split('\t'))
+  // The board's rows from its nearest upstream lock (mica-build-tools:docs/spec/release-lock.md 4.1.2): its own
+  // locks/upstream.lock when it has one, with no fallback to the root's.
+  const own = join(REPO_ROOT, b, 'locks/upstream.lock')
+  const upstream = readFileSync(existsSync(own) ? own : join(REPO_ROOT, 'locks/upstream.lock'), 'utf8').split('\n').map(l => l.split('\t'))
   const gitRow = (what: string) => upstream.filter(r => r[0] === 'git' && r[1] === `${name}-${what}`).map(r => `pin git-${what} ${r[2]} ${r[3]} ${r[4]}`)
   const sourceRows = () => upstream.filter(r => r[0] === 'source' && r[1]!.startsWith(`${name}-`)).map(r => `pin source-${r[1]!.slice(name.length + 1)} ${r[2]} ${r[3]} ${r[4]} ${r[5]}`)
   const imageRow = (image: string) => `pin image-${image} ${resolveImage(`upstream:${image}`, records)}`

@@ -233,7 +233,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/buildx-cache
-          key: kernel-${{ matrix.board }}-${{ runner.arch }}-${{ hashFiles('locks/mica-build-env.lock', 'locks/upstream.lock', 'common/scripts/**', format('boards/{0}/Makefile', matrix.board), format('boards/{0}/bsp.env', matrix.board), format('boards/{0}/kernel/Dockerfile', matrix.board)) }}
+          key: kernel-${{ matrix.board }}-${{ runner.arch }}-${{ hashFiles('locks/mica-build-env.lock', 'locks/upstream.lock', 'common/scripts/**', format('boards/{0}/locks/upstream.lock', matrix.board), format('boards/{0}/Makefile', matrix.board), format('boards/{0}/bsp.env', matrix.board), format('boards/{0}/kernel/Dockerfile', matrix.board)) }}
       - name: The ${{ matrix.board }} kernel, native
         if: matrix.board != ''
         env:
@@ -305,7 +305,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/buildx-cache
-          key: uboot-${{ matrix.board }}-${{ runner.arch }}-${{ hashFiles('locks/mica-build-env.lock', 'locks/upstream.lock', 'common/scripts/**', format('boards/{0}/Makefile', matrix.board), format('boards/{0}/bsp.env', matrix.board), format('boards/{0}/loader/Dockerfile', matrix.board)) }}
+          key: uboot-${{ matrix.board }}-${{ runner.arch }}-${{ hashFiles('locks/mica-build-env.lock', 'locks/upstream.lock', 'common/scripts/**', format('boards/{0}/locks/upstream.lock', matrix.board), format('boards/{0}/Makefile', matrix.board), format('boards/{0}/bsp.env', matrix.board), format('boards/{0}/loader/Dockerfile', matrix.board)) }}
       - name: The ${{ matrix.board }} U-Boot, cross-compiled on x86-64
         if: matrix.board != ''
         env:

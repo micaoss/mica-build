@@ -1,0 +1,8 @@
+# mica-lock v1
+# locks/upstream.lock of the board cx3576: the third-party trees its kernel and U-Boot build from (mica-build-tools:
+# docs/spec/release-lock.md 4.1, a nested upstream lock under 4.1.2). While the board lives in mica-build this is
+# boards/cx3576/locks/upstream.lock, read by its Makefile through bin/mica-tools upstream get; its own repository
+# keeps it as locks/upstream.lock, byte for byte. The board resolves its rows here and nowhere else.
+git	cx3576-kernel	https://github.com/micaoss/mica-linux.git	mica/cx3576-20261107-1423	9071ab2e63feb023233d7fbb361c301f8f595ad0
+git	cx3576-rkbin	https://github.com/rockchip-linux/rkbin.git	master	ecb4fcbe954edf38b3ae037d5de6d9f5bccf81f4
+git	cx3576-uboot	https://github.com/micaoss/mica-uboot.git	mica/cx3576-emmc	8163a9f945124960ddaa7b41e4b0bba55b4d3645

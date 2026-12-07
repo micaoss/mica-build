@@ -57,8 +57,12 @@ boards/<board>/
 
 A board's U-Boot is built from its branch of https://github.com/micaoss/mica-uboot, and its kernel from its
 branch of https://github.com/micaoss/mica-linux. Each branch carries the board's changes as commits on the
-upstream tree it is based on. The `<board>-uboot` and `<board>-kernel` rows of `locks/upstream.lock` name the
-branch and its commit, and the build fetches that commit; nothing is patched into the tree here.
+upstream tree it is based on. The `<board>-uboot` and `<board>-kernel` rows of the board's nearest upstream lock
+name the branch and its commit, and the build fetches that commit; nothing is patched into the tree here. The
+nearest lock is the board's own `boards/<board>/locks/upstream.lock` when it has one (cx3576 and mini-x64, the
+file their own repositories keep as `locks/upstream.lock`), with no fallback to the root's; otherwise
+`locks/upstream.lock` (mica-build-tools:docs/spec/release-lock.md 4.1.2). A row a board's own lock needs from the
+root is copied there under the board's name.
 
 The kernel moves weekly. Its rows name `mica/<board>-<YYYYMMDD>`, a snapshot that is never rewritten; a board
 with no kernel changes of its own (mini-x64, uefi-x64, uefi-arm64) builds `mica/general-<YYYYMMDD>`, the
