@@ -1,4 +1,4 @@
-import { loadBoardFacts } from './board-facts.ts'
+import { boardFactsFrom, loadBoardFacts } from './board-facts.ts'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
@@ -16,6 +16,8 @@ export interface FirmwareMaintenance {
   recovery: string
   esp?: string
   rkdeveloptool?: string
+  /** Where the board directories are (default the fetched _out/boards); the tests point it at their fixtures. */
+  boardsDir?: string
 }
 
 function read(path: string, limit: number): Buffer {
@@ -43,7 +45,8 @@ function save(path: string, bytes: Buffer) {
 /** Offline maintenance only: the guest is stopped, or RockUSB owns the board. */
 export function maintainFirmware(options: FirmwareMaintenance): Firmware {
   const envelope = read(join(options.input, 'firmware.json'), 16384)
-  const facts = loadBoardFacts(options.board)
+  const boardEnv = options.boardsDir === undefined ? boardEnvPath(options.board) : join(options.boardsDir, options.board, 'board.env')
+  const facts = options.boardsDir === undefined ? loadBoardFacts(options.board) : boardFactsFrom(boardEnv)
   const candidate = authenticateFirmware(envelope.toString('utf8'), options.keys, facts)
   const installedEnvelope = read(options.installed, 16384)
   const installed = authenticateFirmware(installedEnvelope.toString('utf8'), options.keys, facts)
@@ -52,7 +55,7 @@ export function maintainFirmware(options: FirmwareMaintenance): Firmware {
   if (format.maintenance === 'recovery-package') throw new Error(`${facts.firmware.format} maintenance requires the board recovery package`)
   const efi = format.maintenance === 'esp'
   // A RockUSB write goes to the loader region of the board's layout, and the readback covers the partition that holds it.
-  const layout = loadLayout(dirname(boardEnvPath(options.board)))
+  const layout = loadLayout(dirname(boardEnv))
   const region = regionOf(layout, 'loader')
   const part = region === undefined ? undefined : layout.partitions.find(p => p.name === region.partition)
   if (!efi && (region === undefined || part === undefined)) throw new Error(`${options.board}'s layout.tsv has no loader region to maintain`)
