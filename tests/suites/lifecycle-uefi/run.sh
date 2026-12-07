@@ -68,9 +68,12 @@ evidence="$(bash tests/suites/lifecycle-uefi/runtime-build.sh "${ROOT_IMAGE}" "$
 echo "evidence: ${evidence}"
 
 echo "== 2. the runtime boot: full services, the writable namespace policy, an ordered shutdown =="
-timeout -k 10 400 docker run --rm --label ai-agent=true --network traefik -v "${evidence}:/w" \
+# The host's /dev/kvm, when it has one, goes to the lab container; boot.sh takes KVM where it can (its log says which).
+kvm=(); [ -e /dev/kvm ] && kvm=(--device /dev/kvm)
+timeout -k 10 400 docker run --rm --label ai-agent=true --network traefik "${kvm[@]}" -v "${evidence}:/w" \
     -v "$PWD/tests/suites/lifecycle-uefi:/harness:ro" ai-agent/mica-p2-lab \
     bash /harness/boot.sh image/disk.img writable 300 "${arch}" >"${evidence}/runtime.log" 2>&1 || true
+tr -d '\r' <"${evidence}/runtime.log" | grep -a '^boot.sh: accel ' | sed -n '1p' | grep . || echo "boot.sh: accel unknown (no line in ${evidence}/runtime.log)"
 grep -F FILE_AB_RUNTIME_PASS "${evidence}/runtime.log" >/dev/null || { echo "error: the runtime boot did not report FILE_AB_RUNTIME_PASS; see ${evidence}/runtime.log" >&2; exit 1; }
 # The watchdog (runtime.sh): the runkit handed the device over with the timeout it logs, the init feeds the device it
 # names, a product that names its watchdog gets that one, and a device other than watchdog0 stays fed 120 s; under

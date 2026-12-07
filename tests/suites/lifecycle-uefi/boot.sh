@@ -73,8 +73,13 @@ if [ "${CONSOLE_ENTER:-}" = 1 ]; then
     ) &
     answerer=$!
 fi
+# KVM when the lab container was given a usable /dev/kvm (run.sh passes the host's) and the guest is the host's
+# architecture; TCG otherwise, as before. The log names the choice ("boot.sh: accel kvm|tcg").
+ACCEL=tcg CPU=max
+if [ "$ARCH" = amd64 ] && [ "$(uname -m)" = x86_64 ] && [ -w /dev/kvm ]; then ACCEL=kvm CPU=host; fi
+echo "boot.sh: accel ${ACCEL}"
 status=0
-timeout "${LIMIT}s" "$QEMU" -machine "$MACHINE" -cpu max -m 1024 -smp 2 \
+timeout "${LIMIT}s" "$QEMU" -machine "$MACHINE" -accel "$ACCEL" -cpu "$CPU" -m 1024 -smp 2 \
     "${IMPORT[@]}" \
     -nographic -no-reboot -device i6300esb -watchdog-action reset \
     -monitor unix:monitor.sock,server=on,wait=off \
