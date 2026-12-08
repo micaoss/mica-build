@@ -38,6 +38,12 @@ The last lines the command prints list every input: `local` (the checkout and co
 `release` (the release it is still pinned at), or `upstream` (third-party sources and images, which no release of
 ours carries).
 
+Run one local build of a board at a time, even across worktrees. Every product build of a board makes its factory
+root under the one board-scoped local reference `localhost/mica-factory-root:<board>`. Two builds of the same board
+side by side overwrite it, and the checks of one then read the other's root. For example, the smoke of a build at a
+newer core reported the older core's `mica-deploy` version, from the root of a release commit being rebuilt beside it.
+Builds of different boards do not share the reference.
+
 ## What it does
 
 1. **Refuses under CI.** An offline pin is never a release input. The tools refuse one in CI (`checkout-in-ci`)
